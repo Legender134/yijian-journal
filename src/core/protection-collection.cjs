@@ -4,9 +4,15 @@ const fs = require('node:fs/promises'),
   path = require('node:path'),
   crypto = require('node:crypto');
 const migration = require('./migration.cjs');
+const { safeDirectory } = require('./data-layout.cjs');
 const MAGIC = Buffer.from('YIJIANBUNDLE00001');
 const MAX_HEADER = 256 * 1024,
   MAX_BYTES = 2 * 1024 ** 3,
+  MAX_COLLECTION_FILE_BYTES = MAX_BYTES + MAX_HEADER + 52,
+  MAX_VOLUME_FILE_BYTES = Math.max(
+    MAX_COLLECTION_FILE_BYTES,
+    migration.DEFAULT_LIMITS.totalBytes + migration.DEFAULT_LIMITS.manifestBytes + 53,
+  ),
   MAX_COMPONENTS = 1001,
   CHUNK = 64 * 1024;
 const hashOK = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -49,10 +55,11 @@ function descriptor(header) {
   }
   return total;
 }
-async function openStable(file) {
+async function openStable(file, maxBytes = MAX_COLLECTION_FILE_BYTES) {
+  safeDirectory(path.dirname(file));
   const before = await fs.lstat(file, { bigint: true });
   check(before.isFile() && !before.isSymbolicLink(), '保护包必须是普通文件');
-  check(before.size > 0 && before.size <= BigInt(MAX_BYTES + MAX_HEADER + 52), '保护包大小超限');
+  check(before.size > 0 && before.size <= BigInt(maxBytes), '保护包大小超限');
   const handle = await fs.open(file, 'r');
   try {
     const stat = await handle.stat({ bigint: true });
@@ -67,7 +74,11 @@ async function openStable(file) {
     );
     return { file, handle, stat, size: Number(stat.size) };
   } catch (e) {
-    await handle.close();
+    try {
+      await handle.close();
+    } catch (closeError) {
+      e.cleanupDiagnostic = closeError.message;
+    }
     throw e;
   }
 }
@@ -113,15 +124,62 @@ async function stream(opened, offset, size, visitor) {
     at += bytes.length;
   }
 }
-async function fileDigest(file) {
-  const opened = await openStable(file),
+async function fileDigest(file, { includeStat = false, maxBytes = MAX_VOLUME_FILE_BYTES } = {}) {
+  const opened = await openStable(file, maxBytes),
     hash = crypto.createHash('sha256');
   try {
     await stream(opened, 0, opened.size, (bytes) => hash.update(bytes));
     await assertStable(opened);
-    return { bytes: opened.size, sha256: hash.digest('hex') };
+    return {
+      bytes: opened.size,
+      sha256: hash.digest('hex'),
+      ...(includeStat ? { stat: opened.stat } : {}),
+    };
   } finally {
     await opened.handle.close();
+  }
+}
+async function copyExclusive(source, destination, expected) {
+  const opened = await openStable(source, MAX_VOLUME_FILE_BYTES);
+  let sourceError;
+  try {
+    check(opened.size === expected.bytes, '待发布分卷大小发生变化');
+    const output = await fs.open(destination, 'wx', 0o600);
+    let writeError;
+    try {
+      const hash = crypto.createHash('sha256');
+      let written = 0;
+      await stream(opened, 0, opened.size, async (chunk) => {
+        await write(output, chunk);
+        hash.update(chunk);
+        written += chunk.length;
+      });
+      await assertStable(opened);
+      check(written === expected.bytes && hash.digest('hex') === expected.sha256, '分卷复制校验失败');
+      await output.sync();
+    } catch (error) {
+      writeError = error;
+      throw error;
+    } finally {
+      try {
+        await output.close();
+      } catch (closeError) {
+        if (!writeError) throw closeError;
+        writeError.cleanupDiagnostic = closeError.message;
+      }
+    }
+  } catch (error) {
+    sourceError = error;
+    throw error;
+  } finally {
+    try {
+      await opened.handle.close();
+    } catch (closeError) {
+      if (!sourceError) throw closeError;
+      sourceError.cleanupDiagnostic = [sourceError.cleanupDiagnostic, closeError.message]
+        .filter(Boolean)
+        .join('；');
+    }
   }
 }
 async function isCollection(file) {
@@ -134,7 +192,7 @@ async function isCollection(file) {
     await handle.close();
   }
 }
-async function exportCollection({ components, file }) {
+async function exportCollection({ components, file, includeFileDigest = false }) {
   check(
     Array.isArray(components) && components.length > 0 && components.length <= MAX_COMPONENTS,
     '换机资料数量超限',
@@ -144,8 +202,14 @@ async function exportCollection({ components, file }) {
   for (const [index, component] of components.entries()) {
     check(component.kind === (index === 0 ? 'current' : 'history'), '换机资料顺序无效');
     // Full original package validation is mandatory; no summary is authority.
-    await migration.previewProtection({ file: component.file });
-    const digest = await fileDigest(component.file);
+    const preview = await migration.previewProtection({ file: component.file });
+    const digest = { bytes: preview.fileBytes, sha256: preview.fileSha256 };
+    check(
+      (component.expectedPackageHash === undefined || preview.packageHash === component.expectedPackageHash) &&
+        (component.expectedBytes === undefined || digest.bytes === component.expectedBytes) &&
+        (component.expectedSha256 === undefined || digest.sha256 === component.expectedSha256),
+      '分卷内包在准备期间发生变化',
+    );
     if (seen.has(digest.sha256)) continue;
     seen.add(digest.sha256);
     selected.push({ file: component.file, kind: component.kind, ...digest });
@@ -156,14 +220,15 @@ async function exportCollection({ components, file }) {
     createdAt: new Date().toISOString(),
     components: selected.map(({ kind, bytes, sha256 }) => ({ kind, bytes, sha256 })),
   };
-  descriptor(header);
+  const payloadBytes = descriptor(header);
   const metadata = Buffer.from(JSON.stringify(header)),
     prefix = Buffer.alloc(MAGIC.length + 4);
   check(metadata.length <= MAX_HEADER, '换机集合清单超限');
   MAGIC.copy(prefix);
   prefix.writeUInt32BE(metadata.length, MAGIC.length);
-  const target = path.resolve(file),
-    temporary = path.join(path.dirname(target), '.collection-' + crypto.randomUUID() + '.tmp');
+  const target = path.resolve(file);
+  safeDirectory(path.dirname(target));
+  const temporary = path.join(path.dirname(target), '.collection-' + crypto.randomUUID() + '.tmp');
   const output = await fs.open(temporary, 'wx', 0o600),
     digest = crypto.createHash('sha256');
   try {
@@ -187,11 +252,16 @@ async function exportCollection({ components, file }) {
         await opened.handle.close();
       }
     }
-    const footer = digest.digest();
+    const footer = digest.copy().digest();
+    const fileDigest = {
+      bytes: prefix.length + metadata.length + payloadBytes + footer.length,
+      sha256: digest.update(footer).digest('hex'),
+    };
     await write(output, footer);
     await output.sync();
     await output.close();
-    await scanCollection({ file: temporary });
+    const verified = await scanCollection({ file: temporary });
+    check(verified.packageHash === footer.toString('hex'), '写入的换机集合与校验内容不一致');
     try {
       await fs.link(temporary, target);
     } catch (error) {
@@ -203,17 +273,23 @@ async function exportCollection({ components, file }) {
       packageHash: footer.toString('hex'),
       components: header.components.length,
       histories: header.components.length - 1,
+      ...(includeFileDigest ? { fileDigest } : {}),
     };
   } finally {
     await output.close().catch(() => {});
     await fs.unlink(temporary).catch(() => {});
   }
 }
-async function scanCollection({ file, extractionDirectory }) {
+async function scanCollection({ file, extractionDirectory, expectedFileSha256, expectedBytes }) {
   const opened = await openStable(file),
     hash = crypto.createHash('sha256');
   const components = [];
   try {
+    check(
+      expectedBytes === undefined || opened.size === expectedBytes,
+      '集合大小与预期不一致',
+      'PROTECTION_CHECKSUM_MISMATCH',
+    );
     const prefix = await exact(opened.handle, MAGIC.length + 4, 0);
     check(prefix.subarray(0, MAGIC.length).equals(MAGIC), '此文件不是换机集合');
     const length = prefix.readUInt32BE(MAGIC.length);
@@ -250,18 +326,30 @@ async function scanCollection({ file, extractionDirectory }) {
       components.push({ ...component, ...(componentFile ? { file: componentFile } : {}) });
       offset += component.bytes;
     }
-    const digest = hash.digest(),
+    const digest = hash.copy().digest(),
       footer = await exact(opened.handle, 32, offset);
     check(crypto.timingSafeEqual(digest, footer), '集合整体校验失败', 'PROTECTION_CHECKSUM_MISMATCH');
+    const fileSha256 = hash.update(footer).digest('hex');
+    check(
+      expectedFileSha256 === undefined || fileSha256 === expectedFileSha256,
+      '集合文件校验与清单不一致',
+      'PROTECTION_CHECKSUM_MISMATCH',
+    );
     await assertStable(opened);
     // Inner semantic validation occurs only after the complete outer hash passes.
     if (extractionDirectory)
       for (const component of components)
-        component.preview = await migration.previewProtection({ file: component.file });
+        component.preview = await migration.previewProtection({
+          file: component.file,
+          expectedFileSha256: component.sha256,
+          expectedBytes: component.bytes,
+        });
     return {
       schema: header.schema,
       createdAt: header.createdAt,
       packageHash: digest.toString('hex'),
+      fileSha256,
+      fileBytes: opened.size,
       components,
     };
   } finally {
@@ -273,6 +361,7 @@ module.exports = {
   scanCollection,
   isCollection,
   fileDigest,
+  copyExclusive,
   MAGIC,
   MAX_BYTES,
   MAX_COMPONENTS,
