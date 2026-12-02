@@ -6,6 +6,7 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { TextDecoder } = require('node:util');
+const { resolveActiveTimelineDirectory } = require('./data-layout.cjs');
 const {
   validBackupId,
   backupDirectories,
@@ -121,7 +122,9 @@ async function realDirectory(value) {
     const stat = await fsp.lstat(current);
     checked(stat.isDirectory() && !stat.isSymbolicLink(), 'Directory links are not supported');
   }
-  return fsp.realpath(resolved);
+  const real = await fsp.realpath(resolved);
+  noGameDirectory(real);
+  return real;
 }
 function stamp(stat) {
   return ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].map((key) => stat[key].toString()).join(':');
@@ -638,6 +641,31 @@ function portableJournal(input) {
     ...(input.updatedAt === undefined ? {} : { updatedAt: input.updatedAt }),
   };
 }
+function stripDetached(links) {
+  if (!Array.isArray(links)) return;
+  for (const link of links) if (object(link)) delete link.detached;
+}
+function canonicalJSON(value) {
+  return JSON.stringify(value, (_key, item) => {
+    if (!object(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
+  });
+}
+// Object insertion order, machine-specific settings, and catalog-dependent
+// link detachment do not identify a portable journal across app versions.
+function portableJournalSha256(journal) {
+  const projected = portableJournal(journal);
+  for (const profile of projected.profiles) {
+    for (const entry of profile.journalEntries || []) stripDetached(entry.links);
+    for (const draft of profile.journalDrafts || []) {
+      stripDetached(draft.links);
+      stripDetached(draft.entrySnapshot?.links);
+    }
+    for (const row of profile.journalTrash || []) stripDetached(row.entry?.links);
+    for (const row of profile.journalRevisions || []) stripDetached(row.entry?.links);
+  }
+  return sha(canonicalJSON(projected));
+}
 function backupDescriptor(raw, id, limits) {
   checked(
     object(raw) &&
@@ -911,9 +939,10 @@ async function describeFile(file, logical, limits) {
 async function collectSource(
   dataRoot,
   limits,
-  { backupIds, includeTimeline = true, expectedJournalHash } = {},
+  { timelineDirectory, backupIds, includeTimeline = true, expectedJournalHash } = {},
 ) {
   const root = await realDirectory(dataRoot),
+    active = includeTimeline ? resolveActiveTimelineDirectory(root, timelineDirectory) : null,
     entries = [],
     files = new Map(),
     metadata = new Map();
@@ -989,12 +1018,14 @@ async function collectSource(
       }
     }
   } else checked(!backupIds?.length, '选择的完整备份不存在');
-  const timelineFile = path.join(root, 'game-timeline', 'timeline.json');
-  if (includeTimeline && (await exists(timelineFile))) {
-    await add(timelineFile, 'originals/game-timeline/timeline.json');
-    const descriptor = timelineDescriptor(metadata.get('originals/game-timeline/timeline.json'), limits);
-    for (const hash of [...descriptor.referenced].sort())
-      await add(path.join(root, 'game-timeline', 'blobs', hash + '.sav'), `game-timeline/blobs/${hash}.sav`);
+  if (includeTimeline) {
+    const timelineFile = path.join(active.directory, 'timeline.json');
+    if (await exists(timelineFile)) {
+      await add(timelineFile, 'originals/game-timeline/timeline.json');
+      const descriptor = timelineDescriptor(metadata.get('originals/game-timeline/timeline.json'), limits);
+      for (const hash of [...descriptor.referenced].sort())
+        await add(path.join(active.directory, 'blobs', hash + '.sav'), `game-timeline/blobs/${hash}.sav`);
+    }
   }
   const manifest = {
     schema: 1,
@@ -1046,11 +1077,16 @@ function summary(view, manifest, digest) {
     bound: false,
   };
 }
-async function scanPackage(file, limits, onEntry) {
+async function scanPackage(file, limits, onEntry, { expectedFileSha256, expectedBytes } = {}) {
   const opened = await openStable(file, limits.totalBytes + limits.manifestBytes + MAGIC.length + 36);
   const hash = crypto.createHash('sha256'),
     metadata = new Map();
   try {
+    checked(
+      expectedBytes === undefined || opened.size === expectedBytes,
+      'Protection package size mismatch',
+      'PROTECTION_CHECKSUM_MISMATCH',
+    );
     const header = await exactRead(opened.handle, MAGIC.length + 4, 0);
     checked(
       header.subarray(0, MAGIC.length).equals(MAGIC),
@@ -1099,11 +1135,17 @@ async function scanPackage(file, limits, onEntry) {
         metadata.set(entry.path, compactMetadata(entry.path, Buffer.concat(chunks), limits));
       position += entry.bytes;
     }
-    const digest = hash.digest(),
+    const digest = hash.copy().digest(),
       footer = await exactRead(opened.handle, 32, position);
     checked(
       crypto.timingSafeEqual(digest, footer),
       'Package checksum mismatch',
+      'PROTECTION_CHECKSUM_MISMATCH',
+    );
+    const fileSha256 = hash.update(footer).digest('hex');
+    checked(
+      expectedFileSha256 === undefined || fileSha256 === expectedFileSha256,
+      'Protection package file checksum mismatch',
       'PROTECTION_CHECKSUM_MISMATCH',
     );
     await assertStable(opened);
@@ -1112,6 +1154,8 @@ async function scanPackage(file, limits, onEntry) {
       manifestBytes,
       view: buildView(manifest, metadata, limits),
       digest: digest.toString('hex'),
+      fileSha256,
+      fileBytes: opened.size,
     };
   } finally {
     await opened.handle.close();
@@ -1119,6 +1163,7 @@ async function scanPackage(file, limits, onEntry) {
 }
 async function exportProtection({
   dataRoot,
+  timelineDirectory,
   file,
   limits: overrides,
   backupIds,
@@ -1126,7 +1171,12 @@ async function exportProtection({
   expectedJournalHash,
 }) {
   const limits = limitsOf(overrides),
-    collected = await collectSource(dataRoot, limits, { backupIds, includeTimeline, expectedJournalHash });
+    collected = await collectSource(dataRoot, limits, {
+      timelineDirectory,
+      backupIds,
+      includeTimeline,
+      expectedJournalHash,
+    });
   return writeProtection(collected, file, limits);
 }
 async function writeProtection(collected, file, limits) {
@@ -1170,10 +1220,17 @@ async function writeProtection(collected, file, limits) {
         await opened.handle.close();
       }
     }
-    await writeAll(handle, hash.digest());
+    const written = hash.copy().digest();
+    const writtenFileSha256 = hash.update(written).digest('hex');
+    await writeAll(handle, written);
     await handle.sync();
     await handle.close();
-    const result = await scanPackage(temporary, limits);
+    const result = await scanPackage(temporary, limits, null, { expectedFileSha256: writtenFileSha256 });
+    checked(
+      result.digest === written.toString('hex'),
+      'Written package digest mismatch',
+      'PROTECTION_CHECKSUM_MISMATCH',
+    );
     // Exclusive hard-link publication is atomic and cannot replace a racing existing destination.
     try {
       await fsp.link(temporary, output);
@@ -1181,15 +1238,26 @@ async function writeProtection(collected, file, limits) {
       if (error.code === 'EEXIST') error.protectionOutput = output;
       throw error;
     }
-    return { file: output, ...summary(result.view, result.manifest, result.digest) };
+    return {
+      file: output,
+      ...summary(result.view, result.manifest, result.digest),
+      fileBytes: result.fileBytes,
+      fileSha256: result.fileSha256,
+    };
   } finally {
     await handle.close().catch(() => {});
     await fsp.unlink(temporary).catch(() => {});
   }
 }
-async function previewProtection({ file, targetDirectory, limits: overrides }) {
+async function previewProtection({
+  file,
+  targetDirectory,
+  expectedFileSha256,
+  expectedBytes,
+  limits: overrides,
+}) {
   const limits = limitsOf(overrides),
-    result = await scanPackage(file, limits);
+    result = await scanPackage(file, limits, null, { expectedFileSha256, expectedBytes });
   let destination = { provided: false, conflict: false };
   if (targetDirectory !== undefined) {
     const target = noGameDirectory(targetDirectory);
@@ -1201,7 +1269,12 @@ async function previewProtection({ file, targetDirectory, limits: overrides }) {
       mode: 'new-directory-only',
     };
   }
-  return { ...summary(result.view, result.manifest, result.digest), destination };
+  return {
+    ...summary(result.view, result.manifest, result.digest),
+    destination,
+    fileBytes: result.fileBytes,
+    fileSha256: result.fileSha256,
+  };
 }
 async function atomicNewDirectory(targetDirectory, populate) {
   const target = noGameDirectory(targetDirectory),
@@ -1402,15 +1475,19 @@ async function materializeBackup({ directory, id, targetDirectory, limits: overr
   });
 }
 
-async function planProtectionExports({ dataRoot, limits: overrides }) {
+async function planProtectionExports({ dataRoot, timelineDirectory, limits: overrides }) {
   const limits = limitsOf(overrides),
-    root = await realDirectory(dataRoot);
-  const journal = await describeFile(path.join(root, 'journal.json'), 'originals/journal.json', limits);
+    root = await realDirectory(dataRoot),
+    active = resolveActiveTimelineDirectory(root, timelineDirectory);
+  const journal = await stableBytes(path.join(root, 'journal.json'), limits.journalBytes);
+  // Pin the exact source across export attempts and the portable projection across machines.
+  const journalHash = sha(journal);
+  const journalSha256 = portableJournalSha256(parseJSON(journal));
   const payloadLimit = Math.min(
     limits.totalBytes,
     DEFAULT_LIMITS.totalBytes - DEFAULT_LIMITS.manifestBytes - 52,
   );
-  const timelineFile = path.join(root, 'game-timeline', 'timeline.json');
+  const timelineFile = path.join(active.directory, 'timeline.json');
   let timelineBytes = 0,
     timelineEntries = 0;
   if (await exists(timelineFile)) {
@@ -1420,7 +1497,7 @@ async function planProtectionExports({ dataRoot, limits: overrides }) {
     timelineEntries = 1;
     for (const hash of descriptor.referenced) {
       const entry = await describeFile(
-        path.join(root, 'game-timeline', 'blobs', hash + '.sav'),
+        path.join(active.directory, 'blobs', hash + '.sav'),
         'game-timeline/blobs/' + hash + '.sav',
         limits,
       );
@@ -1430,7 +1507,7 @@ async function planProtectionExports({ dataRoot, limits: overrides }) {
     }
   }
   checked(
-    journal.bytes + timelineBytes <= payloadLimit && 1 + timelineEntries <= limits.entries,
+    journal.length + timelineBytes <= payloadLimit && 1 + timelineEntries <= limits.entries,
     '时间线超过单包容量。原始记录全部保留，可先在完整备份列表分批导出副本，并保留本机数据目录',
   );
   const parts = [],
@@ -1438,7 +1515,7 @@ async function planProtectionExports({ dataRoot, limits: overrides }) {
   let part = {
     backupIds: [],
     includeTimeline: true,
-    bytes: journal.bytes + timelineBytes,
+    bytes: journal.length + timelineBytes,
     entries: 1 + timelineEntries,
   };
   const names = (await exists(backupRoot)) ? backupDirectories(await realDirectory(backupRoot)) : [];
@@ -1454,7 +1531,7 @@ async function planProtectionExports({ dataRoot, limits: overrides }) {
     const size = bytes.length + backup.files.reduce((sum, file) => sum + file.bytes, 0),
       entries = 1 + backup.files.length;
     checked(
-      journal.bytes + size <= payloadLimit && 1 + entries <= limits.entries,
+      journal.length + size <= payloadLimit && 1 + entries <= limits.entries,
       '完整备份「' + backup.label + '」超过单包容量，原件已保留',
     );
     if (
@@ -1463,19 +1540,24 @@ async function planProtectionExports({ dataRoot, limits: overrides }) {
       part.entries + entries > limits.entries
     ) {
       parts.push(part);
-      part = { backupIds: [], includeTimeline: false, bytes: journal.bytes, entries: 1 };
+      part = { backupIds: [], includeTimeline: false, bytes: journal.length, entries: 1 };
     }
     part.backupIds.push(id);
     part.bytes += size;
     part.entries += entries;
   }
   parts.push(part);
-  return { parts, journalHash: journal.sha256, backups: names.length };
+  return { parts, journalHash, journalSha256, timelineDirectory: active.name, backups: names.length };
 }
 
-async function readProtectionIndex({ file }) {
-  const result = await scanPackage(file, limitsOf());
-  return { manifest: result.manifest, packageHash: result.digest };
+async function readProtectionIndex({ file, expectedFileSha256, expectedBytes }) {
+  const result = await scanPackage(file, limitsOf(), null, { expectedFileSha256, expectedBytes });
+  return {
+    manifest: result.manifest,
+    packageHash: result.digest,
+    fileBytes: result.fileBytes,
+    fileSha256: result.fileSha256,
+  };
 }
 
 module.exports = {
@@ -1488,6 +1570,8 @@ module.exports = {
   readTimelineNode,
   materializeBackup,
   planProtectionExports,
+  portableJournalSha256,
+  canonicalJSON,
   readProtectionIndex,
   DEFAULT_LIMITS,
 };

@@ -8,28 +8,18 @@ const crypto = require('node:crypto');
 const { validateState, defaults, atomicWrite, MAX_JOURNAL_BYTES } = require('./store.cjs');
 const migration = require('./migration.cjs');
 const collection = require('./protection-collection.cjs');
-const { volumeFiles } = require('./complete-migration.cjs');
-const MARKER = 'journal-recovery-isolation.json';
+const { readVolumeSet, MAX_SET_COMPONENTS } = require('./complete-migration.cjs');
+const { MARKER, safeDirectory, isolation, isolationMarkerFiles } = require('./data-layout.cjs');
+const MAX_PACKAGE_BYTES = Math.max(
+  collection.MAX_BYTES + 256 * 1024 + 52,
+  migration.DEFAULT_LIMITS.totalBytes + migration.DEFAULT_LIMITS.manifestBytes + 53,
+);
+const VOLUME_PART_NAME = /^part-\d{4}\.yijian-protection$/i;
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const check = (condition, message) => {
   if (!condition) throw Error(message);
 };
-function safeDirectory(value) {
-  const resolved = path.resolve(value),
-    parsed = path.parse(resolved);
-  check(
-    !resolved.split(/[\\/]/).some((part) => /^savegames$/i.test(part)),
-    '恢复资料不能使用游戏 SaveGames 目录',
-  );
-  let current = parsed.root;
-  for (const part of resolved.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
-    current = path.join(current, part);
-    const stat = fs.lstatSync(current);
-    check(stat.isDirectory() && !stat.isSymbolicLink(), '恢复目录不能使用链接或外部重定向');
-  }
-  return fs.realpathSync(resolved);
-}
 function stamp(stat) {
   return ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].map((key) => String(stat[key])).join(':');
 }
@@ -43,17 +33,23 @@ function fileSnapshot(file, { optional = false, maxBytes } = {}) {
     throw e;
   }
   check(stat.isFile() && !stat.isSymbolicLink(), '恢复资料不能使用链接文件或目录');
-  check(
-    maxBytes === undefined || stat.size <= BigInt(maxBytes),
-    '手札文件超过 32 MB，请重新选择正确的导出文件',
-  );
+  const limitMessage =
+    maxBytes !== undefined && maxBytes <= MAX_JOURNAL_BYTES
+      ? '手札文件超过 32 MB，请重新选择正确的导出文件'
+      : '恢复文件大小超过上限，请重新选择正确的导出文件';
+  check(maxBytes === undefined || stat.size <= BigInt(maxBytes), limitMessage);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
   const hash = crypto.createHash('sha256'),
     buffer = Buffer.alloc(64 * 1024);
   try {
     check(stamp(fs.fstatSync(fd, { bigint: true })) === stamp(stat), '资料打开时发生变化，请重新选择');
-    let bytes;
-    while ((bytes = fs.readSync(fd, buffer, 0, buffer.length, null))) hash.update(buffer.subarray(0, bytes));
+    let bytes,
+      total = 0;
+    while ((bytes = fs.readSync(fd, buffer, 0, buffer.length, null))) {
+      total += bytes;
+      check(maxBytes === undefined || total <= maxBytes, limitMessage);
+      hash.update(buffer.subarray(0, bytes));
+    }
     check(
       stamp(fs.fstatSync(fd, { bigint: true })) === stamp(stat) &&
         stamp(fs.lstatSync(file, { bigint: true })) === stamp(stat),
@@ -70,33 +66,27 @@ function fileSnapshot(file, { optional = false, maxBytes } = {}) {
     fs.closeSync(fd);
   }
 }
+function writeRawAtomic(file, bytes) {
+  const dir = safeDirectory(path.dirname(file));
+  const tmp = path.join(dir, `.${path.basename(file)}.${crypto.randomUUID()}.rollback.tmp`);
+  const fd = fs.openSync(tmp, 'wx', 0o600);
+  try {
+    fs.writeFileSync(fd, bytes);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {}
+    throw error;
+  }
+}
 function sameSnapshots(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-function isolation(dataRoot) {
-  const root = safeDirectory(dataRoot),
-    file = path.join(root, MARKER);
-  if (!fs.existsSync(file)) return null;
-  fileSnapshot(file, { maxBytes: 4096 });
-  const value = JSON.parse(fs.readFileSync(file, 'utf8'));
-  check(
-    value?.schema === 1 &&
-      value.disableAutoDiscovery === true &&
-      /^game-timeline-recovered-[a-f0-9-]{36}$/.test(value.timelineDirectory) &&
-      /^game-bridge-recovered-[a-f0-9-]{36}$/.test(value.bridgeDirectory) &&
-      /^journal-recovery-[a-f0-9-]{36}$/.test(value.retainedDirectory) &&
-      Object.keys(value).every((key) =>
-        [
-          'schema',
-          'disableAutoDiscovery',
-          'timelineDirectory',
-          'bridgeDirectory',
-          'retainedDirectory',
-        ].includes(key),
-      ),
-    '恢复隔离记录无法读取，原件已保留；请检查本机数据目录',
-  );
-  return value;
 }
 const PROFILE_FIELDS = [
   'id',
@@ -241,20 +231,48 @@ class StartupRecovery {
         ignoredNodes: 0,
       };
     }
+    let volumeDirectory = null;
+    if (mode === 'volumes') {
+      volumeDirectory = safeDirectory(selection);
+    } else if (mode === 'protection') {
+      const parent = safeDirectory(path.dirname(selection));
+      const base = path.basename(selection);
+      const siblingReceipt = path.join(parent, 'transfer.json');
+      const hasReceipt = !!fs.lstatSync(siblingReceipt, { throwIfNoEntry: false });
+      if (VOLUME_PART_NAME.test(base)) {
+        check(
+          hasReceipt,
+          '这是分卷保护包的一部分，缺少分卷清单 transfer.json，无法单独恢复；请选择完整的分卷目录',
+        );
+        volumeDirectory = parent;
+      }
+    }
     const boundary = {
       assertSeparated: (target) =>
-        safeDirectory(mode === 'volumes' && target === selection ? target : path.dirname(target)),
+        safeDirectory(
+          volumeDirectory && path.resolve(target) === path.resolve(volumeDirectory)
+            ? target
+            : path.dirname(target),
+        ),
     };
-    const files =
-      mode === 'volumes'
-        ? await volumeFiles({ archives: boundary, directory: safeDirectory(selection) })
-        : [selection];
-    const sources = [
-      ...(mode === 'volumes'
-        ? [fileSnapshot(path.join(selection, 'transfer.json'), { maxBytes: 1024 * 1024 })]
-        : []),
-      ...files.map((file) => fileSnapshot(file)),
-    ];
+    const sources = [];
+    let files = [selection];
+    let receipt;
+    if (volumeDirectory) {
+      sources.push(fileSnapshot(path.join(volumeDirectory, 'transfer.json'), { maxBytes: 1024 * 1024 }));
+      ({ files, receipt } = await readVolumeSet({ archives: boundary, directory: volumeDirectory }));
+      if (mode === 'protection') {
+        const chosenStat = fs.lstatSync(selection, { bigint: true });
+        check(chosenStat.isFile() && !chosenStat.isSymbolicLink(), '恢复资料不能使用链接文件或目录');
+        check(
+          files.some((item) => {
+            const stat = fs.lstatSync(item, { bigint: true });
+            return stat.isFile() && !stat.isSymbolicLink() && stat.dev === chosenStat.dev && stat.ino === chosenStat.ino;
+          }),
+          '所选分卷不在当前目录的分卷清单中，请选择完整的分卷目录',
+        );
+      }
+    }
     const working = path.join(this.root, 'journal-recovery-work');
     if (!fs.existsSync(working)) fs.mkdirSync(working);
     safeDirectory(working);
@@ -264,52 +282,91 @@ class StartupRecovery {
       stateHash,
       createdAt = '',
       ignoredBackups = 0,
-      ignoredNodes = 0;
+      ignoredNodes = 0,
+      totalComponents = 0;
     try {
       for (const [index, file] of files.entries()) {
-        let currentFile = file,
-          preview;
-        if (await collection.isCollection(file)) {
-          const scanned = await collection.scanCollection({
-            file,
-            extractionDirectory: path.join(stage, 'collection-' + index),
-          });
-          currentFile = scanned.components[0].file;
-          preview = scanned.components[0].preview;
-          for (const component of scanned.components) {
-            ignoredBackups += component.preview.backups.length;
-            ignoredNodes += component.preview.nodes;
+        const source = fileSnapshot(file, { maxBytes: MAX_PACKAGE_BYTES });
+        const part = receipt?.parts[index];
+        sources.push(source);
+        if (part) check(source.sha256 === part.sha256 && source.bytes === part.bytes, '分卷在校验时发生变化');
+        const partStage = await fsp.mkdtemp(path.join(stage, 'part-' + index + '-'));
+        const partStageIdentity = await fsp.lstat(partStage, { bigint: true });
+        let partError;
+        try {
+          // Extraction previews every inner package before any current component supplies a journal.
+          const components = (await collection.isCollection(file))
+            ? (
+                await collection.scanCollection({
+                  file,
+                  extractionDirectory: path.join(partStage, 'collection'),
+                  expectedFileSha256: source.sha256,
+                  expectedBytes: source.bytes,
+                })
+              ).components
+            : [
+                {
+                  file,
+                  sha256: source.sha256,
+                  preview: await migration.previewProtection({
+                    file,
+                    expectedFileSha256: source.sha256,
+                    expectedBytes: source.bytes,
+                  }),
+                },
+              ];
+          totalComponents += components.length;
+          check(totalComponents <= MAX_SET_COMPONENTS, '分卷内包总数超限');
+          if (receipt?.schema === 2)
+            check(components.length === part.roles.length, '分卷角色数量与实际内包不一致');
+          for (const [componentIndex, component] of components.entries()) {
+            const { preview } = component;
+            ignoredBackups += preview.backups.length;
+            ignoredNodes += preview.nodes;
+            const primary = index === 0 && componentIndex === 0;
+            if (receipt?.schema === 2 && primary)
+              check(component.sha256 === receipt.current.componentSha256, '当前手札主件 SHA-256 校验失败');
+            if (!primary && part?.roles?.[componentIndex] !== 'current') continue;
+            const imported = await migration.importProtection({
+              file: component.file,
+              targetDirectory: path.join(partStage, 'current-' + componentIndex),
+              expectedPackageHash: preview.packageHash,
+            });
+            const history = await migration.readHistory({ directory: imported.directory });
+            if (receipt?.schema === 2)
+              check(
+                migration.portableJournalSha256(history.journal) === receipt.current.journalSha256,
+                '分卷的当前手札便携摘要不一致',
+              );
+            const candidate = localJournal(history.journal, this.ids),
+              candidateHash = digest(migration.canonicalJSON(candidate));
+            check(stateHash === undefined || stateHash === candidateHash, '分卷包含不同的当前手札，请重新选择');
+            if (primary) {
+              state = candidate;
+              stateHash = candidateHash;
+              createdAt = history.createdAt || preview.createdAt;
+            }
           }
-        } else {
-          preview = await migration.previewProtection({ file });
-          ignoredBackups += preview.backups.length;
-          ignoredNodes += preview.nodes;
-        }
-        const imported = await migration.importProtection({
-          file: currentFile,
-          targetDirectory: path.join(stage, 'current-' + index),
-          expectedPackageHash: preview.packageHash,
-        });
-        const history = await migration.readHistory({ directory: imported.directory });
-        const candidate = localJournal(history.journal, this.ids),
-          candidateHash = digest(JSON.stringify(candidate));
-        check(
-          stateHash === undefined || stateHash === candidateHash,
-          '分卷包含不同的当前手札，请选择同一次导出的完整分卷目录',
-        );
-        if (!state) {
-          state = candidate;
-          stateHash = candidateHash;
-          createdAt = history.createdAt || preview.createdAt;
+        } catch (error) {
+          partError = error;
+          throw error;
+        } finally {
+          await removeOwnStage(partStage, partStageIdentity);
+          if (!partError && fs.lstatSync(partStage, { throwIfNoEntry: false }))
+            throw Error('分卷临时校验目录未能及时清理，请检查磁盘后重试');
         }
       }
-      const after = sources.map((source) => fileSnapshot(source.file));
+      const after = sources.map((source, index) =>
+        fileSnapshot(source.file, {
+          maxBytes: receipt && index === 0 ? 1024 * 1024 : MAX_PACKAGE_BYTES,
+        }),
+      );
       check(sameSnapshots(sources, after), '保护资料在校验时发生变化，请重新选择');
       return {
         state,
         sources,
         createdAt,
-        kind: mode === 'volumes' ? '完整分卷保护包' : '完整保护包',
+        kind: volumeDirectory ? '完整分卷保护包' : '完整保护包',
         ignoredBackups,
         ignoredNodes,
       };
@@ -415,14 +472,25 @@ class StartupRecovery {
           '损坏原件的保护副本校验失败；原件未替换，请检查磁盘后重试',
         );
       }
-      this.write(path.join(retained, 'receipt.json'), {
-        schema: 1,
-        mode: pending.mode === 'new' ? 'new' : 'restore',
-        originals: this.originals
-          .filter(Boolean)
-          .map(({ file, sha256, bytes }) => ({ name: path.basename(file), sha256, bytes })),
-        recoveredAt: new Date().toISOString(),
+      const existingMarkers = isolationMarkerFiles(this.root).map((file) => {
+        const snap = fileSnapshot(file, { maxBytes: 4096 });
+        return { ...snap, raw: fs.readFileSync(file) };
       });
+      for (const existing of existingMarkers) {
+        const output = path.join(retained, path.basename(existing.file));
+        fs.copyFileSync(existing.file, output, fs.constants.COPYFILE_EXCL);
+        const fd = fs.openSync(output, 'r+');
+        try {
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        const verified = fileSnapshot(output, { maxBytes: 4096 });
+        check(
+          verified.sha256 === existing.sha256 && verified.bytes === existing.bytes,
+          '原有隔离记录的保护副本校验失败；原件未替换，请检查磁盘后重试',
+        );
+      }
       const marker = {
         schema: 1,
         disableAutoDiscovery: true,
@@ -430,10 +498,79 @@ class StartupRecovery {
         bridgeDirectory: 'game-bridge-recovered-' + id,
         retainedDirectory,
       };
+      this.write(path.join(retained, 'receipt.json'), {
+        schema: 1,
+        mode: pending.mode === 'new' ? 'new' : 'restore',
+        originals: this.originals
+          .filter(Boolean)
+          .map(({ file, sha256, bytes }) => ({ name: path.basename(file), sha256, bytes })),
+        ...(existingMarkers.length
+          ? {
+              preservedMarkers: existingMarkers.map(({ file, sha256, bytes }) => ({
+                name: path.basename(file),
+                sha256,
+                bytes,
+              })),
+            }
+          : {}),
+        targetMarker: marker,
+        recoveredAt: new Date().toISOString(),
+      });
       // The durable isolation gate precedes replacement, so a crash cannot
       // reopen recovered notes with old machine paths or native permissions.
-      fileSnapshot(path.join(this.root, MARKER), { optional: true, maxBytes: 4096 });
-      this.write(path.join(this.root, MARKER), marker, true);
+      const primaryMarker = path.join(this.root, MARKER);
+      const beforePrimary = existingMarkers.find(
+        (item) => path.resolve(item.file) === path.resolve(primaryMarker),
+      );
+      const extraMarkers = existingMarkers.filter(
+        (item) => path.resolve(item.file) !== path.resolve(primaryMarker),
+      );
+      const currentPrimarySnap = fileSnapshot(primaryMarker, { optional: true, maxBytes: 4096 });
+      check(
+        beforePrimary
+          ? sameSnapshots(
+              { file: beforePrimary.file, stamp: beforePrimary.stamp, sha256: beforePrimary.sha256, bytes: beforePrimary.bytes },
+              currentPrimarySnap,
+            )
+          : currentPrimarySnap === null,
+        '恢复隔离记录在写入前发生变化，已停止替换',
+      );
+      this.write(primaryMarker, marker, true);
+      const writtenPrimary = fs.lstatSync(primaryMarker, { bigint: true, throwIfNoEntry: false });
+      if (extraMarkers.length) {
+        try {
+          for (const extra of extraMarkers) {
+            const currentExtraSnap = fileSnapshot(extra.file, { optional: true, maxBytes: 4096 });
+            check(
+              sameSnapshots(
+                { file: extra.file, stamp: extra.stamp, sha256: extra.sha256, bytes: extra.bytes },
+                currentExtraSnap,
+              ),
+              '恢复隔离记录在写入前发生变化，已停止替换',
+            );
+            this.write(extra.file, marker, true);
+          }
+        } catch (secondError) {
+          // Roll back the primary marker only if it still matches what this attempt wrote.
+          try {
+            const stat = writtenPrimary
+              ? fs.lstatSync(primaryMarker, { bigint: true, throwIfNoEntry: false })
+              : null;
+            const stillOurs =
+              stat &&
+              stat.isFile() &&
+              !stat.isSymbolicLink() &&
+              stamp(stat) === stamp(writtenPrimary);
+            if (stillOurs) {
+              if (beforePrimary) writeRawAtomic(primaryMarker, beforePrimary.raw);
+              else fs.unlinkSync(primaryMarker);
+            }
+          } catch (rollbackError) {
+            secondError.cleanupDiagnostic = rollbackError.message;
+          }
+          throw secondError;
+        }
+      }
       check(
         sameSnapshots(this.originals, this.snapshotOriginals()),
         '本机原件在保护复制时发生变化，已停止替换',

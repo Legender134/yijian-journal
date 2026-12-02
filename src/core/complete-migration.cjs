@@ -5,6 +5,8 @@ const fs = require('node:fs/promises'),
   crypto = require('node:crypto');
 const migration = require('./migration.cjs');
 const codec = require('./protection-collection.cjs');
+const { safeDirectory } = require('./data-layout.cjs');
+const { readPlain } = require('./read-plain.cjs');
 const { atomicWrite } = require('./store.cjs');
 const { recordProtectionExportResult, readProtectionExportResult } = require('./backup-anomalies.cjs');
 const check = (ok, message) => {
@@ -12,6 +14,11 @@ const check = (ok, message) => {
 };
 const exportConfirmations = new Map(),
   CONFIRMATION_TTL_MS = 5 * 60 * 1000;
+const MAX_VOLUME_PARTS = 10000;
+const MAX_SET_COMPONENTS = 10000;
+const MAX_RECEIPT_BYTES = 1024 * 1024;
+const partName = (index) => 'part-' + String(index + 1).padStart(4, '0') + '.yijian-protection';
+const hashOK = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 function confirmationExpired() {
   return Object.assign(Error('资料或导出范围已变化，或确认已过期；请重新发起导出并确认'), {
     code: 'HISTORY_EXPORT_CONFIRMATION_EXPIRED',
@@ -136,14 +143,17 @@ function previewView(scanned) {
 async function exportCompleteAttempt({
   archives,
   dataRoot,
+  timelineDirectory,
   file,
   limits,
   volumeBytes = codec.MAX_BYTES,
   volumeComponents = codec.MAX_COMPONENTS,
   excludedArchiveIds,
   confirmationToken,
+  linkFile = fs.link,
 }) {
   archives.assertSeparated(file);
+  safeDirectory(path.dirname(path.resolve(file)));
   check(
     Number.isSafeInteger(volumeBytes) &&
       volumeBytes > 0 &&
@@ -170,11 +180,12 @@ async function exportCompleteAttempt({
       throw confirmationExpired();
   }
   const known = archives.list(),
-    plan = await migration.planProtectionExports({ dataRoot, limits });
+    plan = await migration.planProtectionExports({ dataRoot, timelineDirectory, limits });
   if (!confirming && !known.length && plan.parts.length === 1)
     return {
       ...(await migration.exportProtection({
         dataRoot,
+        timelineDirectory: plan.timelineDirectory,
         file,
         limits,
         ...plan.parts[0],
@@ -197,28 +208,40 @@ async function exportCompleteAttempt({
         stage.directory,
         index ? 'current-' + index + '.yijian-protection' : 'current.yijian-protection',
       );
-      currentResults.push(
-        await migration.exportProtection({
-          dataRoot,
-          file: current,
-          limits,
-          ...part,
-          expectedJournalHash: plan.journalHash,
-        }),
-      );
-      const { manifest } = await migration.readProtectionIndex({ file: current });
+      const exported = await migration.exportProtection({
+        dataRoot,
+        timelineDirectory: plan.timelineDirectory,
+        file: current,
+        limits,
+        ...part,
+        expectedJournalHash: plan.journalHash,
+      });
+      currentResults.push(exported);
+      const { manifest, packageHash, fileBytes, fileSha256 } = await migration.readProtectionIndex({
+        file: current,
+        expectedFileSha256: exported.fileSha256,
+        expectedBytes: exported.fileBytes,
+      });
+      check(packageHash === exported.packageHash, '当前内包在准备期间发生变化');
       // The newly generated package timestamp changes on every attempt. All
       // actual source bytes, including raw journal/backup/timeline metadata,
       // are instead bound by their fully verified manifest entries.
       currentContents.push(manifest.entries);
-      components.push({ kind: index ? 'history' : 'current', file: current });
+      components.push({
+        role: 'current',
+        file: current,
+        packageHash,
+        bytes: fileBytes,
+        sha256: fileSha256,
+      });
     }
     for (const [index, archive] of known.entries()) {
       const history = path.join(stage.directory, 'history-' + index + '.yijian-protection'),
         state = await historyState(archives, archive.id);
       states.set(archive.id, state);
+      let exported;
       try {
-        await archives.export(archive.id, history);
+        exported = await archives.export(archive.id, history);
       } catch (e) {
         // Output/storage failures must not turn into permission to omit history.
         if (
@@ -230,8 +253,19 @@ async function exportCompleteAttempt({
         continue;
       }
       const digest = await codec.fileDigest(history);
+      if (exported?.fileSha256 !== undefined || exported?.fileBytes !== undefined)
+        check(
+          digest.sha256 === exported.fileSha256 && digest.bytes === exported.fileBytes,
+          '已校验历史临时副本发生变化',
+        );
       verifiedArchives.push({ id: archive.id, label: archive.label, ...digest });
-      components.push({ kind: 'history', file: history, archiveId: archive.id, ...digest });
+      components.push({
+        role: 'history',
+        file: history,
+        archiveId: archive.id,
+        packageHash: exported?.packageHash,
+        ...digest,
+      });
     }
     const currentKnown = archives.list();
     if (
@@ -255,6 +289,7 @@ async function exportCompleteAttempt({
       .update(
         JSON.stringify({
           dataRoot: await fs.realpath(dataRoot),
+          timelineDirectory: plan.timelineDirectory,
           file: path.resolve(file),
           limits: Object.entries(limits || {}).sort(([a], [b]) => a.localeCompare(b)),
           volumeBytes,
@@ -267,7 +302,6 @@ async function exportCompleteAttempt({
       )
       .digest('hex');
     const volumes = [],
-      selected = [],
       seen = new Set();
     let group = [],
       bytes = 0,
@@ -275,13 +309,14 @@ async function exportCompleteAttempt({
     for (const component of components) {
       const digest = await codec.fileDigest(component.file);
       check(
-        !component.sha256 || (digest.sha256 === component.sha256 && digest.bytes === component.bytes),
-        '已校验历史临时副本发生变化',
+        digest.sha256 === component.sha256 && digest.bytes === component.bytes,
+        component.role === 'current' ? '当前内包在准备期间发生变化' : '已校验历史临时副本发生变化',
       );
       check(digest.bytes <= volumeBytes, '这份档案超过单卷容量，请在完整备份列表缩小导出范围');
-      if (seen.has(digest.sha256)) continue;
+      if (component.role === 'current') {
+        check(!seen.has(digest.sha256), '当前内包在准备期间发生重复或替换');
+      } else if (seen.has(digest.sha256)) continue;
       seen.add(digest.sha256);
-      selected.push(component);
       if (component.archiveId) historicalArchives++;
       if (group.length && (bytes + digest.bytes > volumeBytes || group.length >= volumeComponents)) {
         volumes.push(group);
@@ -302,16 +337,19 @@ async function exportCompleteAttempt({
         throw confirmationExpired();
     } else if (failedArchives.length) throw requestExportConfirmation(failedArchives, snapshot);
     const omittedArchives = failedArchives;
+    const { fileBytes: _innerBytes, fileSha256: _innerSha256, ...primaryCurrent } = currentResults[0];
     const currentResult = {
-      ...currentResults[0],
+      ...primaryCurrent,
       backups: currentResults.flatMap((r) => r.backups),
       entries: currentResults.reduce((n, r) => n + r.entries, 0),
     };
     if (volumes.length === 1) {
-      const result = await codec.exportCollection({ components: selected, file });
+      const { fileDigest: outerDigest, ...result } = await exportVolume(volumes[0], file, true);
       return {
         ...currentResult,
         ...result,
+        fileBytes: outerDigest.bytes,
+        fileSha256: outerDigest.sha256,
         collection: true,
         historicalArchives,
         omittedArchives,
@@ -323,20 +361,33 @@ async function exportCompleteAttempt({
     const prepared = [];
     for (const [index, volume] of volumes.entries()) {
       const output = path.join(stage.directory, 'volume-' + index + '.yijian-protection');
-      await codec.exportCollection({
-        components: volume.map((c, i) => ({ file: c.file, kind: i ? 'history' : 'current' })),
-        file: output,
-      });
+      const built = await exportVolume(volume, output, true);
+      check(built.components === volume.length, '分卷内包数量与计划不一致');
       prepared.push({
-        name: 'part-' + String(index + 1).padStart(4, '0') + '.yijian-protection',
+        name: partName(index),
+        roles: volume.map((component) => component.role),
         source: output,
-        ...(await codec.fileDigest(output)),
+        ...built.fileDigest,
       });
     }
-    // All volumes are complete and verified before exposing a fresh directory.
-    // Exclusive mkdir/link cannot overwrite an existing user's file or folder.
     const directory = path.resolve(file) + '.parts';
     archives.assertSeparated(directory);
+    const receipt = {
+      schema: 2,
+      kind: 'yijian-protection-volumes',
+      createdAt: new Date().toISOString(),
+      current: {
+        part: prepared[0].name,
+        componentIndex: 0,
+        componentSha256: volumes[0][0].sha256,
+        journalSha256: plan.journalSha256,
+      },
+      parts: prepared.map(({ name, bytes, sha256, roles }) => ({ name, bytes, sha256, roles })),
+    };
+    validateVolumeReceipt(receipt);
+    const receiptBytes = Buffer.from(JSON.stringify(receipt, null, 2));
+    check(receiptBytes.length <= MAX_RECEIPT_BYTES, '分卷清单大小超限');
+    safeDirectory(path.dirname(directory));
     try {
       await fs.mkdir(directory, { mode: 0o700 });
     } catch (error) {
@@ -344,20 +395,18 @@ async function exportCompleteAttempt({
       throw error;
     }
     try {
-      for (const part of prepared) await fs.link(part.source, path.join(directory, part.name));
-      const receipt = {
-        schema: 1,
-        kind: 'yijian-protection-volumes',
-        createdAt: new Date().toISOString(),
-        parts: prepared.map(({ name, bytes, sha256 }) => ({ name, bytes, sha256 })),
-      };
-      const handle = await fs.open(path.join(directory, 'transfer.json'), 'wx', 0o600);
-      try {
-        await handle.writeFile(JSON.stringify(receipt, null, 2));
-        await handle.sync();
-      } finally {
-        await handle.close();
+      const identity = await fs.lstat(directory, { bigint: true });
+      for (const part of prepared) await publishPart(part, directory, identity, linkFile);
+      const verifiedParts = [];
+      // Verify all destinations after the last publication, including successful hard links.
+      for (const part of prepared) {
+        await assertVolumeDirectory(directory, identity);
+        const actual = await codec.fileDigest(path.join(directory, part.name), { includeStat: true });
+        check(actual.bytes === part.bytes && actual.sha256 === part.sha256, '分卷落盘复验失败：' + part.name);
+        verifiedParts.push({ name: part.name, stat: actual.stat });
       }
+      await assertVerifiedParts(directory, identity, verifiedParts);
+      await commitVolumeReceipt(directory, identity, receiptBytes, verifiedParts);
     } catch (e) {
       throw Error('分卷发布未完成，请保留新目录并改用新名称重试：' + directory + '；' + e.message);
     }
@@ -373,6 +422,150 @@ async function exportCompleteAttempt({
     };
   } finally {
     await cleanup(stage);
+  }
+}
+function exportVolume(volume, file, includeFileDigest = false) {
+  // Each collection keeps its v1 local ordering, independent of global transfer roles.
+  return codec.exportCollection({
+    components: volume.map(({ file, bytes, sha256, packageHash }, index) => ({
+      file,
+      kind: index ? 'history' : 'current',
+      expectedBytes: bytes,
+      expectedSha256: sha256,
+      expectedPackageHash: packageHash,
+    })),
+    file,
+    includeFileDigest,
+  });
+}
+function sameFileStat(a, b) {
+  return (
+    a.isFile() &&
+    !a.isSymbolicLink() &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+async function assertVolumeDirectory(directory, identity) {
+  safeDirectory(directory);
+  const stat = await fs.lstat(directory, { bigint: true });
+  check(stat.isDirectory() && stat.dev === identity.dev && stat.ino === identity.ino, '分卷目录已被替换');
+}
+async function assertVerifiedParts(directory, identity, verifiedParts) {
+  await assertVolumeDirectory(directory, identity);
+  for (const part of verifiedParts) {
+    const stat = await fs.lstat(path.join(directory, part.name), { bigint: true });
+    check(sameFileStat(stat, part.stat), '分卷在发布复验后发生变化：' + part.name);
+  }
+}
+async function publishPart(part, directory, identity, linkFile) {
+  const destination = path.join(directory, part.name);
+  await assertVolumeDirectory(directory, identity);
+  try {
+    await linkFile(part.source, destination);
+  } catch (error) {
+    if (!['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS'].includes(error.code)) throw error;
+    await assertVolumeDirectory(directory, identity);
+    await codec.copyExclusive(part.source, destination, part);
+  }
+}
+async function unlinkOwnedFile(directory, identity, file, owned) {
+  if (!owned) return;
+  await assertVolumeDirectory(directory, identity);
+  const stat = await fs.lstat(file, { bigint: true });
+  if (stat.isFile() && !stat.isSymbolicLink() && stat.dev === owned.dev && stat.ino === owned.ino)
+    await fs.unlink(file);
+}
+async function commitVolumeReceipt(directory, identity, bytes, verifiedParts) {
+  await assertVerifiedParts(directory, identity, verifiedParts);
+  const finalFile = path.join(directory, 'transfer.json');
+  const tempFile = path.join(directory, '.transfer-' + crypto.randomUUID() + '.tmp');
+  const handle = await fs.open(tempFile, 'wx', 0o600);
+  let tempOwned;
+  let finalOwned;
+  let tempStat;
+  try {
+    let writeError;
+    try {
+      tempOwned = await handle.stat({ bigint: true });
+      await assertVolumeDirectory(directory, identity);
+      await handle.writeFile(bytes);
+      await handle.sync();
+      tempStat = await handle.stat({ bigint: true });
+    } catch (error) {
+      writeError = error;
+      throw error;
+    } finally {
+      try {
+        await handle.close();
+      } catch (closeError) {
+        if (!writeError) throw closeError;
+        writeError.cleanupDiagnostic = closeError.message;
+      }
+    }
+    await assertVerifiedParts(directory, identity, verifiedParts);
+    try {
+      await fs.link(tempFile, finalFile);
+      finalOwned = tempStat;
+    } catch (error) {
+      if (!['EXDEV', 'EPERM', 'ENOTSUP', 'ENOSYS'].includes(error.code)) throw error;
+      await assertVerifiedParts(directory, identity, verifiedParts);
+      const direct = await fs.open(finalFile, 'wx', 0o600);
+      let directError;
+      try {
+        finalOwned = await direct.stat({ bigint: true });
+        await assertVolumeDirectory(directory, identity);
+        await direct.writeFile(bytes);
+        await direct.sync();
+        tempStat = await direct.stat({ bigint: true });
+      } catch (inner) {
+        directError = inner;
+        throw inner;
+      } finally {
+        try {
+          await direct.close();
+        } catch (closeError) {
+          if (!directError) throw closeError;
+          directError.cleanupDiagnostic = closeError.message;
+        }
+      }
+    }
+    try {
+      await unlinkOwnedFile(directory, identity, tempFile, tempOwned);
+      tempOwned = null;
+    } catch {
+      /* Removing the hidden staging file must not turn a published transfer into failure. */
+    }
+    await assertVerifiedParts(directory, identity, verifiedParts);
+    const published = await fs.lstat(finalFile, { bigint: true });
+    check(
+      published.isFile() &&
+        !published.isSymbolicLink() &&
+        published.dev === tempStat.dev &&
+        published.ino === tempStat.ino &&
+        published.size === BigInt(bytes.length) &&
+        readPlain(finalFile, MAX_RECEIPT_BYTES).equals(bytes),
+      '分卷清单提交后位置或内容发生变化',
+    );
+  } catch (error) {
+    // Cleanup errors must never mask the primary I/O or verification failure.
+    const diagnostics = [];
+    for (const [target, owned] of [
+      [finalFile, finalOwned],
+      [tempFile, tempOwned],
+    ]) {
+      try {
+        await unlinkOwnedFile(directory, identity, target, owned);
+      } catch (cleanupError) {
+        if (cleanupError.code !== 'ENOENT') diagnostics.push(cleanupError.message);
+      }
+    }
+    if (diagnostics.length)
+      error.cleanupDiagnostic = [error.cleanupDiagnostic, ...diagnostics].filter(Boolean).join('；');
+    throw error;
   }
 }
 async function exportComplete(options) {
@@ -497,16 +690,26 @@ async function exportComplete(options) {
   }
   return result;
 }
-async function previewComplete({ archives, file }) {
+async function previewComplete({ archives, file, expectedFileSha256, expectedBytes }) {
   archives.assertSeparated(file);
   if (!(await codec.isCollection(file)))
-    return { ...(await migration.previewProtection({ file })), collection: false, historicalArchives: 0 };
+    return {
+      ...(await migration.previewProtection({ file, expectedFileSha256, expectedBytes })),
+      collection: false,
+      historicalArchives: 0,
+    };
   const stage = await staging(archives);
   try {
+    const scanned = await codec.scanCollection({
+      file,
+      extractionDirectory: path.join(stage.directory, 'extracted'),
+      expectedFileSha256,
+      expectedBytes,
+    });
     return {
-      ...previewView(
-        await codec.scanCollection({ file, extractionDirectory: path.join(stage.directory, 'extracted') }),
-      ),
+      ...previewView(scanned),
+      fileSha256: scanned.fileSha256,
+      fileBytes: scanned.fileBytes,
       file,
     };
   } finally {
@@ -526,24 +729,46 @@ async function receiptHint(archives, id) {
     return null;
   }
 }
-async function importComplete({ archives, file, expectedPackageHash }) {
+async function importComplete({
+  archives,
+  file,
+  expectedPackageHash,
+  expectedFileSha256,
+  expectedBytes,
+}) {
   archives.assertSeparated(file);
   const stage = await staging(archives);
   try {
     const collection = await codec.isCollection(file);
-    const scanned = collection
-      ? await codec.scanCollection({ file, extractionDirectory: path.join(stage.directory, 'extracted') })
-      : {
-          packageHash: (await migration.previewProtection({ file })).packageHash,
-          components: [
-            {
-              file,
-              kind: 'current',
-              ...(await codec.fileDigest(file)),
-              preview: await migration.previewProtection({ file }),
-            },
-          ],
-        };
+    let scanned;
+    if (collection) {
+      scanned = await codec.scanCollection({
+        file,
+        extractionDirectory: path.join(stage.directory, 'extracted'),
+        expectedFileSha256,
+        expectedBytes,
+      });
+    } else {
+      const preview = await migration.previewProtection({
+        file,
+        expectedFileSha256,
+        expectedBytes,
+      });
+      scanned = {
+        packageHash: preview.packageHash,
+        fileSha256: preview.fileSha256,
+        fileBytes: preview.fileBytes,
+        components: [
+          {
+            file,
+            kind: 'current',
+            bytes: preview.fileBytes,
+            sha256: preview.fileSha256,
+            preview,
+          },
+        ],
+      };
+    }
     check(
       expectedPackageHash === undefined || expectedPackageHash === scanned.packageHash,
       '保护资料在预览后发生变化',
@@ -628,56 +853,125 @@ async function importComplete({ archives, file, expectedPackageHash }) {
     await cleanup(stage);
   }
 }
-async function volumeFiles({ archives, directory }) {
-  archives.assertSeparated(directory);
-  const root = await fs.lstat(directory);
-  check(root.isDirectory() && !root.isSymbolicLink(), '分卷目录无效');
-  const file = path.join(directory, 'transfer.json'),
-    stat = await fs.lstat(file);
-  check(stat.isFile() && !stat.isSymbolicLink() && stat.size <= 1024 * 1024, '分卷清单无效');
-  const receipt = JSON.parse(await fs.readFile(file, 'utf8'));
+function exactFields(value, fields) {
+  return (
+    value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length && fields.every((key) => Object.hasOwn(value, key))
+  );
+}
+function validateVolumeReceipt(receipt) {
+  const hasRoles = receipt?.schema === 2;
+  const fields = ['schema', 'kind', 'createdAt', 'parts'];
+  if (hasRoles) fields.push('current');
   check(
-    receipt.schema === 1 &&
+    exactFields(receipt, fields) &&
+      (receipt.schema === 1 || hasRoles) &&
       receipt.kind === 'yijian-protection-volumes' &&
-      Object.keys(receipt).every((k) => ['schema', 'kind', 'createdAt', 'parts'].includes(k)) &&
+      typeof receipt.createdAt === 'string' &&
+      Number.isFinite(Date.parse(receipt.createdAt)) &&
+      new Date(receipt.createdAt).toISOString() === receipt.createdAt &&
       Array.isArray(receipt.parts) &&
       receipt.parts.length > 0 &&
-      receipt.parts.length <= 10000,
+      receipt.parts.length <= MAX_VOLUME_PARTS,
     '分卷清单格式无效',
   );
-  const seen = new Set(),
-    files = [];
+  const partFields = ['name', 'bytes', 'sha256'];
+  if (hasRoles) {
+    const { current } = receipt;
+    check(
+      exactFields(current, ['part', 'componentIndex', 'componentSha256', 'journalSha256']) &&
+        current.part === partName(0) &&
+        current.componentIndex === 0 &&
+        hashOK(current.componentSha256) &&
+        hashOK(current.journalSha256),
+      '分卷当前手札声明无效',
+    );
+    partFields.push('roles');
+  }
+  let components = 0;
   for (const [index, part] of receipt.parts.entries()) {
     check(
-      part &&
-        typeof part === 'object' &&
-        Object.keys(part).length === 3 &&
-        part.name === 'part-' + String(index + 1).padStart(4, '0') + '.yijian-protection' &&
-        !seen.has(part.name) &&
-        Number.isSafeInteger(part.bytes) &&
-        part.bytes > 0 &&
-        typeof part.sha256 === 'string' &&
-        /^[a-f0-9]{64}$/.test(part.sha256),
+      exactFields(part, partFields) && part.name === partName(index) &&
+        Number.isSafeInteger(part.bytes) && part.bytes > 0 && hashOK(part.sha256),
       '分卷名称或校验信息无效',
     );
-    const component = path.join(directory, part.name),
-      digest = await codec.fileDigest(component);
+    if (hasRoles) {
+      check(
+        Array.isArray(part.roles) &&
+          part.roles.length > 0 && part.roles.length <= codec.MAX_COMPONENTS &&
+          part.roles.every((role) => role === 'current' || role === 'history') &&
+          (index !== 0 || part.roles[0] === 'current'),
+        '分卷内包角色无效',
+      );
+      components += part.roles.length;
+      check(components <= MAX_SET_COMPONENTS, '分卷内包总数超限');
+    }
+  }
+}
+async function readVolumeSet({ archives, directory }) {
+  archives.assertSeparated(directory);
+  safeDirectory(directory);
+  const identity = await fs.lstat(directory, { bigint: true });
+  const file = path.join(directory, 'transfer.json');
+  const metadata = readPlain(file, MAX_RECEIPT_BYTES);
+  const receipt = JSON.parse(metadata.toString('utf8'));
+  validateVolumeReceipt(receipt);
+  const files = [];
+  for (const part of receipt.parts) {
+    await assertVolumeDirectory(directory, identity);
+    const component = path.join(directory, part.name);
+    const digest = await codec.fileDigest(component);
     check(digest.bytes === part.bytes && digest.sha256 === part.sha256, '分卷缺失或校验失败：' + part.name);
     files.push(component);
-    seen.add(part.name);
   }
-  return files;
+  await assertVolumeDirectory(directory, identity);
+  check(readPlain(file, MAX_RECEIPT_BYTES).equals(metadata), '分卷清单在校验时发生变化');
+  return {
+    files,
+    receipt,
+    directory: path.resolve(directory),
+    receiptSha256: crypto.createHash('sha256').update(metadata).digest('hex'),
+  };
 }
-async function previewCompleteSet({ archives, files }) {
+async function volumeFiles(options) {
+  return (await readVolumeSet(options)).files;
+}
+async function previewCompleteSet({ archives, files, receipt, directory, receiptSha256 }) {
   check(
     Array.isArray(files) &&
       files.length > 0 &&
-      files.length <= 10000 &&
+      files.length <= MAX_VOLUME_PARTS &&
       new Set(files.map((f) => path.resolve(f))).size === files.length,
     '选择的保护包无效',
   );
+  if (receipt) {
+    validateVolumeReceipt(receipt);
+    check(files.length === receipt.parts.length, '分卷数量与清单不一致');
+  }
   const previews = [];
-  for (const file of files) previews.push(await previewComplete({ archives, file }));
+  let components = 0;
+  for (const [index, file] of files.entries()) {
+    const part = receipt?.parts[index];
+    const preview = await previewComplete({
+      archives,
+      file,
+      expectedFileSha256: part?.sha256,
+      expectedBytes: part?.bytes,
+    });
+    components += 1 + (preview.historicalArchives || 0);
+    check(components <= MAX_SET_COMPONENTS, '分卷内包总数超限');
+    if (receipt?.schema === 2)
+      check(1 + (preview.historicalArchives || 0) === part.roles.length, '分卷角色数量与实际内包不一致');
+    previews.push(preview);
+  }
+  if (directory && receiptSha256) {
+    safeDirectory(directory);
+    const latest = readPlain(path.join(directory, 'transfer.json'), MAX_RECEIPT_BYTES);
+    check(
+      crypto.createHash('sha256').update(latest).digest('hex') === receiptSha256,
+      '分卷清单在预览时发生变化',
+    );
+  }
   return {
     profiles: previews.flatMap((p) => p.profiles),
     backups: previews.flatMap((p) => p.backups),
@@ -689,21 +983,53 @@ async function previewCompleteSet({ archives, files }) {
     historicalBookmarks: previews.reduce((n, p) => n + (p.historicalBookmarks || 0), 0),
     volumes: files.length,
     previews,
+    ...(receipt ? { receipt } : {}),
+    ...(directory ? { directory: path.resolve(directory) } : {}),
+    ...(receiptSha256 ? { receiptSha256 } : {}),
   };
 }
-async function importCompleteSet({ archives, files, preview }) {
-  const fresh = await previewCompleteSet({ archives, files });
+async function importCompleteSet({ archives, files, preview, receipt, directory, receiptSha256 }) {
+  const activeReceipt = receipt || preview?.receipt;
+  const activeDirectory = directory || preview?.directory;
+  const activeReceiptSha256 = receiptSha256 || preview?.receiptSha256;
+  const fresh = await previewCompleteSet({
+    archives,
+    files,
+    receipt: activeReceipt,
+    directory: activeDirectory,
+    receiptSha256: activeReceiptSha256,
+  });
   check(
     !preview ||
-      (fresh.previews.every((p, i) => p.packageHash === preview.previews[i]?.packageHash) &&
+      (fresh.previews.every(
+        (p, i) =>
+          p.packageHash === preview.previews[i]?.packageHash &&
+          (preview.previews[i]?.fileSha256 === undefined || p.fileSha256 === preview.previews[i].fileSha256),
+      ) &&
         fresh.previews.length === preview.previews.length),
     '保护分卷在预览后发生变化',
   );
   const results = [];
-  for (const [index, file] of files.entries())
+  for (const [index, file] of files.entries()) {
+    const part = activeReceipt?.parts[index];
     results.push(
-      await importComplete({ archives, file, expectedPackageHash: fresh.previews[index].packageHash }),
+      await importComplete({
+        archives,
+        file,
+        expectedPackageHash: fresh.previews[index].packageHash,
+        expectedFileSha256: part?.sha256 || fresh.previews[index].fileSha256,
+        expectedBytes: part?.bytes || fresh.previews[index].fileBytes,
+      }),
     );
+  }
+  if (activeDirectory && activeReceiptSha256) {
+    safeDirectory(activeDirectory);
+    const latest = readPlain(path.join(activeDirectory, 'transfer.json'), MAX_RECEIPT_BYTES);
+    check(
+      crypto.createHash('sha256').update(latest).digest('hex') === activeReceiptSha256,
+      '分卷清单在导入时发生变化',
+    );
+  }
   return {
     id: results[0].id,
     archiveIds: results.flatMap((r) => r.archiveIds || [r.id]),
@@ -717,7 +1043,9 @@ module.exports = {
   readProtectionExportResult,
   previewComplete,
   importComplete,
+  readVolumeSet,
   volumeFiles,
   previewCompleteSet,
   importCompleteSet,
+  MAX_SET_COMPONENTS,
 };
