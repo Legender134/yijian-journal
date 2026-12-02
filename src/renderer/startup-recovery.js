@@ -126,11 +126,14 @@ confirm.addEventListener('click', async () => {
 document.getElementById('cancel').addEventListener('click', async () => {
   if (busy) return;
   setBusy(true, '保留原件并退出…');
-  const result = await api.cancel().catch(() => null);
-  if (result && !result.ok) {
+  try {
+    const result = await api.cancel();
+    if (result.ok) return;
     fail(result.error);
-    setBusy(false);
+  } catch (cause) {
+    fail('退出未完成，请重试。' + (cause?.message || '无法连接到恢复窗口。'));
   }
+  setBusy(false);
 });
 api
   .status()

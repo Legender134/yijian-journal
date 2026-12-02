@@ -1,7 +1,7 @@
 'use strict';
-const fs = require('node:fs');
 const path = require('node:path');
 const { atomicWrite } = require('./store.cjs');
+const { readPlain } = require('./read-plain.cjs');
 
 function validBounds(rect) {
   return (
@@ -47,8 +47,7 @@ class WindowLayout {
     this.data = {};
     for (const file of [this.file, this.file + '.previous']) {
       try {
-        if (fs.statSync(file).size > 4096) continue;
-        const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const data = JSON.parse(readPlain(file, 4096).toString('utf8'));
         if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
         if (
           Object.entries(data).some(

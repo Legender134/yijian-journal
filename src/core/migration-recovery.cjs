@@ -4,12 +4,8 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { Saves, realDirectory, listFiles } = require('./saves.cjs');
 const { atomicWrite } = require('./store.cjs');
+const { readPlain } = require('./read-plain.cjs');
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
-function readPlain(file, maximum) {
-  const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maximum) throw Error('迁移副本文件异常');
-  return fs.readFileSync(file);
-}
 function durable(file, bytes) {
   const fd = fs.openSync(file, 'wx');
   try {
@@ -49,8 +45,10 @@ function bindHistoricalBackup({ saves, payloadDirectory, source, stopped }) {
   )
     throw Error('迁移副本与原始保护清单不一致');
   saves.busy = true;
-  const stage = fs.mkdtempSync(path.join(saves.root, '.migration-binding-'));
+  let stage;
+  let failed = false;
   try {
+    stage = fs.mkdtempSync(path.join(saves.root, '.migration-binding-'));
     const verifier = new Saves(stage),
       old = path.join(stage, incoming.id),
       files = path.join(old, 'files');
@@ -94,10 +92,20 @@ function bindHistoricalBackup({ saves, payloadDirectory, source, stopped }) {
     if (!stopped()) throw Error('检测到游戏运行，已保留准备副本并停止恢复');
     fs.renameSync(prepared, path.join(saves.root, id));
     saves.verify(id);
-    fs.rmdirSync(stage);
     return { id, count: bound.files.length, source: root };
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
     saves.busy = false;
+    // rmdir only removes an empty stage. Keep any partially prepared copy for recovery.
+    if (stage) {
+      try {
+        fs.rmdirSync(stage);
+      } catch (error) {
+        if (!failed && !['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes(error.code)) throw error;
+      }
+    }
   }
 }
 module.exports = { bindHistoricalBackup };

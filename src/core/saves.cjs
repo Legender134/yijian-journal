@@ -39,6 +39,11 @@ function durableWrite(file, bytes) {
     fs.closeSync(fd);
   }
 }
+function safetyFilesDigest(manifest) {
+  const files = manifest.files.map(({ name, bytes, sha256, modifiedAt }) => [name, bytes, sha256, modifiedAt]);
+  files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return sha(JSON.stringify([manifest.source, files]));
+}
 function realDirectory(p) {
   if (!p || !fs.existsSync(p)) throw new Error('尚未找到存档目录，请在设置中选择 SaveGames 文件夹');
   const stat = fs.lstatSync(p);
@@ -426,22 +431,33 @@ class Saves {
         if (fs.existsSync(target) && !fs.lstatSync(target).isFile()) throw new Error('目标路径不是普通文件');
       }
       const safety = this._capture(root, '恢复前 · 安全副本', 'safety');
-      const beforeFiles = new Map(safety.files.map((f) => [f.name, f.sha256]));
+      const verifiedSafety = this.verify(safety.id);
+      const beforeFiles = new Map(verifiedSafety.manifest.files.map((f) => [f.name, f]));
+      if (
+        safety.source !== root || verifiedSafety.manifest.source !== safety.source ||
+        safety.files.length !== beforeFiles.size ||
+        safety.files.some(({ name, bytes, sha256, modifiedAt }) => {
+          const entry = beforeFiles.get(name);
+          return !entry || entry.bytes !== bytes || entry.sha256 !== sha256 || entry.modifiedAt !== modifiedAt;
+        })
+      )
+        throw Error('安全副本与恢复前捕获的存档清单不一致，已停止恢复');
       if (!checkGameStopped()) throw new Error('检测到游戏运行，已停止恢复；安全副本已保留');
       const operation = {
-        schema: 1,
+        schema: 2,
         pending: true,
         phase: 'prepared',
         source: root,
         backupId: id,
         safetyId: safety.id,
+        safetyFilesDigest: safetyFilesDigest(verifiedSafety.manifest),
         attempted: [],
         createdAt: new Date().toISOString(),
       };
       this._recordOperation(operation);
       try {
         for (const f of manifest.files) {
-          this._expectFile(root, f.name, beforeFiles.get(f.name) || null);
+          this._expectFile(root, f.name, beforeFiles.get(f.name)?.sha256 ?? null);
           operation.phase = 'writing';
           operation.attempted.push(f.name);
           // Durably record intent before rename, so a killed process can recover it.
@@ -521,7 +537,9 @@ class Saves {
       throw Error('恢复记录异常，请保留备份并检查数据目录');
     const op = JSON.parse(fs.readFileSync(this.operationFile, 'utf8'));
     if (
-      op.schema !== 1 ||
+      ![1, 2].includes(op.schema) ||
+      ((op.schema === 2 || op.safetyFilesDigest !== undefined) &&
+        (typeof op.safetyFilesDigest !== 'string' || !/^[a-f0-9]{64}$/.test(op.safetyFilesDigest))) ||
       typeof op.pending !== 'boolean' ||
       typeof op.source !== 'string' ||
       !validId(op.backupId) ||
@@ -567,6 +585,8 @@ class Saves {
       normalize(incoming.manifest.source) !== normalize(root)
     )
       throw Error('恢复记录与安全副本的目录不一致');
+    if ((op.schema === 2 || op.safetyFilesDigest !== undefined) && safetyFilesDigest(old.manifest) !== op.safetyFilesDigest)
+      throw Error('安全副本与恢复前记录的存档清单不一致，已停止回退');
     const oldFiles = new Map(old.manifest.files.map((f) => [f.name, f])),
       newFiles = new Map(incoming.manifest.files.map((f) => [f.name, f])),
       observed = new Map();
@@ -576,18 +596,19 @@ class Saves {
       if (!newFiles.has(name)) throw Error('恢复记录含未知文件');
       const hash = this._fileHash(root, name);
       observed.set(name, hash);
-      if (hash !== null && hash !== newFiles.get(name).sha256 && hash !== oldFiles.get(name)?.sha256)
+      const beforeHash = oldFiles.has(name) ? oldFiles.get(name).sha256 : null;
+      if (hash !== beforeHash && hash !== newFiles.get(name).sha256)
         throw Error(`文件 ${name} 在恢复中断后发生了其他修改，已停止自动回退；请在备份目录核对副本`);
     }
     op.phase = 'rolling-back';
     op.pending = true;
     this._recordOperation(op);
     for (const name of op.attempted) {
+      const before = oldFiles.get(name);
+      if (!before && observed.get(name) === null) continue;
       this._expectFile(root, name, observed.get(name));
-      const before = oldFiles.get(name),
-        target = path.join(root, name);
       if (before) this._replaceFile(root, name, old.buffers.get(name), before.sha256, before.modifiedAt);
-      else if (fs.existsSync(target)) fs.unlinkSync(target);
+      else fs.unlinkSync(path.join(root, name));
     }
     op.pending = false;
     op.phase = 'rolled-back';
