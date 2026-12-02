@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, chooseCodexKind } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -10,7 +11,8 @@ const { syntheticSave } = require('../tests/fixtures.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { selectProgress } = require('./progress-settings.cjs');
 const base = path.resolve(__dirname, '..');
-const data = fs.mkdtempSync(path.join(base, '.test-data', 'pictures-'));
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'pictures-'));
 const source = path.join(data, 'SaveGames');
 fs.mkdirSync(source);
 const save = path.join(source, '1.sav');
@@ -71,7 +73,7 @@ async function shot(name) {
       .toPNG()
       .toString('base64'),
   );
-  fs.writeFileSync(path.join(base, 'test-results', name + '.png'), Buffer.from(encoded, 'base64'));
+  fs.writeFileSync(resolveContainedPath(base, 'test-results', name + '.png'), Buffer.from(encoded, 'base64'));
 }
 (async () => {
   try {
@@ -207,7 +209,7 @@ async function shot(name) {
     report.passed = true;
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(
-      path.join(base, 'test-results/icons-smoke-report.json'),
+      resolveContainedPath(base, 'test-results/icons-smoke-report.json'),
       JSON.stringify(report, null, 2),
     );
     console.log('Pictures smoke PASS:', images.length, 'images;', report.checks.length, 'flows');

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Complete/reopen a real assistant plan; all save files and state are synthetic.
 const fs = require('node:fs'),
@@ -21,10 +22,10 @@ const expectedExecutable = path.join(
 const override = process.env.YIJIAN_EXECUTABLE;
 if (override && path.resolve(override).toLowerCase() !== expectedExecutable.toLowerCase())
   throw Error('只接受本候选打包的逸剑手札.exe作为UI测试目标');
-const data = path.join(base, '.test-data', 'craft-completion-ui-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'craft-completion-ui-' + Date.now());
 const userData = path.join(data, 'userdata'),
   saves = path.join(data, 'synthetic-SaveGames');
-const results = path.join(base, 'test-results');
+const results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(saves, { recursive: true });
 fs.mkdirSync(results, { recursive: true });
 const file = path.join(saves, '0.sav');
@@ -163,7 +164,7 @@ async function completedTracking(label) {
   for (const row of await card.locator('.companion-material > span:last-child').allTextContents())
     assert.match(row, /^若重做：/);
   assert.equal(await card.locator('h3 img').count(), 0, 'plan title must remain escaped');
-  await card.screenshot({ path: path.join(results, 'craft-completion-redo-' + label + '.png') });
+  await card.screenshot({ path: resolveContainedPath(base, results, 'craft-completion-redo-' + label + '.png') });
 }
 async function completeMain() {
   await nav('materials');
@@ -230,7 +231,7 @@ async function completeMain() {
     await companion.waitForFunction(() =>
       document.querySelector('[data-companion-itinerary]')?.textContent.includes('本次已无待处理项'),
     );
-    await companion.screenshot({ path: path.join(results, 'craft-completion-compact.png') });
+    await companion.screenshot({ path: resolveContainedPath(base, results, 'craft-completion-compact.png') });
     await completedTracking('completed');
     checks.push('随行追踪显示具体已完成计划，用料与制作次数明确限定为若重新制作');
     checks.push('小窗完成会推进原选行程，只释放 B 的铁矿与煤，保留 A、任务和赠礼用量，记录个人完成');
@@ -301,7 +302,7 @@ async function completeMain() {
     await page.locator('.modal-footer [data-action="close-overlay"]').click();
     await api('mutate', { type: 'craft-plan-open', id: b });
     await completeMain();
-    await page.screenshot({ path: path.join(results, 'craft-completion-main.png') });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'craft-completion-main.png') });
     checks.push('未保存的当前编辑阻止误完成；恢复已保存内容后可从主窗口完成');
 
     const list = game.entries
@@ -338,7 +339,7 @@ async function completeMain() {
     await page.locator('[data-action="craft-remove"][data-id="fusion-1000"]').click();
     await until(current, (p) => p.craftList?.length === 0, 'craft removal not persisted');
     await page.locator('[data-action="craft-draft-restore"]').waitFor();
-    await page.screenshot({ path: path.join(results, 'craft-removal-recovery-offered.png') });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'craft-removal-recovery-offered.png') });
     await app.close();
     app = null;
     await launch();
@@ -352,7 +353,7 @@ async function completeMain() {
     await page.locator('[data-action="craft-draft-restore"]').click();
     await until(current, (p) => p.craftList?.[0]?.quantity === 7, 'removed original quantity not restored');
     assert.equal(await page.locator('#craft-qty-fusion-1000').inputValue(), '7');
-    await page.screenshot({ path: path.join(results, 'craft-removal-original-seven-restored.png') });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'craft-removal-original-seven-restored.png') });
     checks.push('误移除配方后可从明确入口找回原七次制作；原次数在冷重启后仍保留');
     await page.locator('[data-action="craft-draft-restore"]').click();
     await until(current, (p) => p.craftList?.[0]?.quantity === 1, 'later craft edits not recoverable');
@@ -361,7 +362,7 @@ async function completeMain() {
     assert.equal(hash(fs.readFileSync(file)), hash(bytes));
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'craft-completion-ui-result.json'),
+      resolveContainedPath(base, results, 'craft-completion-ui-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -379,12 +380,12 @@ async function completeMain() {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'craft-completion-ui-result.json'),
+      resolveContainedPath(base, results, 'craft-completion-ui-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, visibility, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(results, 'craft-completion-failure.png'), fullPage: true })
+        .screenshot({ path: resolveContainedPath(base, results, 'craft-completion-failure.png'), fullPage: true })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;

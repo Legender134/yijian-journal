@@ -1,21 +1,11 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const url = (name) => {
-  const source = fs
-    .readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8')
-    .replace(
-      /from '(\.\.?\/[^']+)'/g,
-      (_, dependency) => 'from ' + JSON.stringify(url(path.posix.join(path.posix.dirname(name), dependency))),
-    );
-  return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-};
 const loaded = Promise.all([
-  import(url('entity-catalog.js')),
-  import(url('entity-references.js')),
-  import(url('game-images.js')),
+  loadRenderer('entity-catalog.js'),
+  loadRenderer('entity-references.js'),
+  loadRenderer('game-images.js'),
 ]);
 const esc = (value) =>
   String(value ?? '').replace(
@@ -137,8 +127,8 @@ test('same-name choices show verified scene clues and distinguish otherwise unkn
 test('direct lists and hover cards distinguish real namesakes with the shared summary', async () => {
   const [, { createEntityReferences }] = await loaded;
   const [{ createGameViews }, { createWorldViews }] = await Promise.all([
-    import(url('game-views.js')),
-    import(url('world-views.js')),
+    loadRenderer('game-views.js'),
+    loadRenderer('world-views.js'),
   ]);
   const data = require('../src/core/game-data.cjs').encyclopedia();
   const refs = references(createEntityReferences, data);
@@ -186,7 +176,7 @@ test('direct lists and hover cards distinguish real namesakes with the shared su
 });
 
 test('saved tracking names link only to a known exact quest and never to an undefined target', async () => {
-  const { createGameViews } = await import(url('game-views.js'));
+  const { createGameViews } = await loadRenderer('game-views.js');
   const game = require('../src/core/game-data.cjs');
   const index = game.encyclopedia();
   const view = createGameViews({

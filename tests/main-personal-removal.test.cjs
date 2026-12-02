@@ -10,11 +10,12 @@ const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
 const start = main.indexOf("    handle('mutate', (_event, command) => {"),
   end = main.indexOf("    handle('refresh',", start);
 assert(start >= 0 && end > start);
-function setup() {
+function setup(t) {
   const parent = path.join(__dirname, '..', '.test-data', 'main-personal-removal');
   fs.mkdirSync(parent, { recursive: true });
-  const directory = fs.mkdtempSync(path.join(parent, 'synthetic-')),
-    store = new Store(directory, catalog),
+  const directory = fs.mkdtempSync(path.join(parent, 'synthetic-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = new Store(directory, catalog),
     events = [];
   let handler;
   vm.runInNewContext(main.slice(start, end), {
@@ -34,8 +35,8 @@ function setup() {
   return { store, events, handler };
 }
 for (const type of ['goal-remove', 'craft-plan-remove']) {
-  test(`${type}: a confirmation queued before another window switches profile is rejected before persistence`, () => {
-    const { store, handler, events } = setup();
+  test(`${type}: a confirmation queued before another window switches profile is rejected before persistence`, (t) => {
+    const { store, handler, events } = setup(t);
     if (type === 'goal-remove')
       store.mutate({ type: 'goal-add', title: '原周目目标', detail: '原说明\n完整末行' });
     else
@@ -67,8 +68,8 @@ for (const type of ['goal-remove', 'craft-plan-remove']) {
     assert.equal(events.length, 1);
   });
 }
-test('the removal guard preserves explicit old-profile note persistence and legacy active-profile removal', () => {
-  const { store, handler } = setup();
+test('the removal guard preserves explicit old-profile note persistence and legacy active-profile removal', (t) => {
+  const { store, handler } = setup(t);
   store.mutate({ type: 'goal-add', title: '旧周目目标', detail: '' });
   const old = store.get().profiles[0],
     record = old.goals[0];

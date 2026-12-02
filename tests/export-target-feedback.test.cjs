@@ -16,6 +16,7 @@ const complete = require('../src/core/complete-migration.cjs'),
 const parent = path.resolve(process.env.YIJIAN_ANOMALY_TEST_ROOT || require('node:os').tmpdir());
 fs.mkdirSync(parent, { recursive: true });
 const root = fs.mkdtempSync(path.join(parent, 'yijian-export-target-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const hash = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const receipt = (machine) => complete.readProtectionExportResult(machine.dataRoot);
 function machine(label) {
@@ -54,7 +55,6 @@ function targetFailure(error, file, recorded = true) {
   }
   return true;
 }
-test.after(() => console.log('Retained synthetic export-target fixtures: ' + root));
 test('single and historical collection exports preserve existing packages and succeed with a new name', async () => {
   for (const history of [false, true]) {
     const m = history ? await withHistory('collection') : machine('single'),

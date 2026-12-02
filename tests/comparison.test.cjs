@@ -176,8 +176,9 @@ test('comparison task names open exact known task records and leave unknown name
   index = { entries: [], world: { maps: [], quests: [] } };
   assert.doesNotMatch(views.quests(diff), /data-action="world-quest"/);
 });
-function fixture() {
+function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-comparison-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const source = path.join(root, 'SaveGames');
   fs.mkdirSync(source);
   fs.writeFileSync(
@@ -190,8 +191,8 @@ function fixture() {
   );
   return { source, saves: new Saves(path.join(root, 'backups')) };
 }
-test('save comparison reads fresh bytes, is immutable, and validates selected filenames', () => {
-  const { source, saves } = fixture();
+test('save comparison reads fresh bytes, is immutable, and validates selected filenames', (t) => {
+  const { source, saves } = fixture(t);
   const before = ['1.sav', '2.sav'].map((name) => ({
     name,
     sha: sha(fs.readFileSync(path.join(source, name))),
@@ -211,8 +212,8 @@ test('save comparison reads fresh bytes, is immutable, and validates selected fi
   fs.writeFileSync(path.join(source, '2.sav'), 'unsupported');
   assert.throws(() => saves.compare(source, '1.sav', '2.sav'), /能读取/);
 });
-test('comparison refuses a file changed while the pair is being read', () => {
-  const { source, saves } = fixture(),
+test('comparison refuses a file changed while the pair is being read', (t) => {
+  const { source, saves } = fixture(t),
     original = fs.readFileSync;
   let injected = false;
   fs.readFileSync = function (file, ...args) {

@@ -1,4 +1,5 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -12,9 +13,7 @@ const catalog = require('../src/data/catalog.cjs');
 const world = require('../src/data/world-index.json');
 const current = (store) => store.get().profiles[0];
 test('deleted structured arrangements offer static exact references without changing restored text', async () => {
-  const { createJourneyTrashViews } = await import(
-    require('node:url').pathToFileURL(path.join(__dirname, '../src/renderer/journey-trash-views.js')).href
-  );
+  const { createJourneyTrashViews } = await loadRenderer('journey-trash-views.js');
   const esc = (value) =>
     String(value ?? '').replace(
       /[&<>"']/g,
@@ -89,10 +88,7 @@ test('deleted structured arrangements offer static exact references without chan
   assert.deepEqual({ rows, index }, before);
 });
 test('removal and recovery previews preserve item counts and recipe repetitions, including legacy defaults and missing references', async () => {
-  const { createJourneyTrashViews } = await import(
-    'data:text/javascript;base64,' +
-      fs.readFileSync(path.join(__dirname, '../src/renderer/journey-trash-views.js')).toString('base64')
-  );
+  const { createJourneyTrashViews } = await loadRenderer('journey-trash-views.js');
   const view = createJourneyTrashViews({ esc: (v) => String(v ?? ''), act: () => '', when: (v) => v });
   const index = { entries: [], world: { maps: [], quests: [] }, guides: [] };
   for (const [source, label] of [

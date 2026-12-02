@@ -1,4 +1,5 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
   assert = require('node:assert/strict'),
   fs = require('node:fs'),
@@ -16,9 +17,7 @@ const PLACE = 'place-9',
   OTHER = 'place-10';
 const current = (store) => store.get().profiles[0];
 test('offline archive identities open static details while unknown IDs and private text stay literal', async () => {
-  const { createProtectionViews } = await import(
-    require('node:url').pathToFileURL(path.join(__dirname, '../src/renderer/protection-views.js')).href
-  );
+  const { createProtectionViews } = await loadRenderer('protection-views.js');
   const esc = (value) =>
     String(value ?? '').replace(
       /[&<>"']/g,
@@ -456,18 +455,13 @@ test('protection and complete migration preserve goal places, pending changes, r
 });
 
 test('read-only protection history shows readable saved scenes, preserves unknown IDs in data and never infers a legacy place', async () => {
-  const { createProtectionViews } = await import(
-    'data:text/javascript;base64,' +
-      fs.readFileSync(path.join(__dirname, '../src/renderer/protection-views.js')).toString('base64')
-  );
+  const { createProtectionViews } = await loadRenderer('protection-views.js');
   const esc = (value) =>
     String(value ?? '').replace(
       /[&<>"']/g,
       (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
     );
-  const { placeChoiceLabel } = await import(
-    require('node:url').pathToFileURL(path.join(__dirname, '../src/renderer/place-picker.js')).href
-  );
+  const { placeChoiceLabel } = await loadRenderer('place-picker.js');
   const maps = world.maps.map((place) =>
     place.id === 'place-14' ? { ...place, name: '<b>碗子山</b> & "地点"' } : place,
   );

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 // Native Electron UI recovery checks. All sources, copies and crash injections are private synthetic fixtures.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -13,8 +14,8 @@ const migration = require('../src/core/migration.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.resolve(__dirname, '..');
-const data = path.join(base, '.test-data', 'backup-care-ui-' + Date.now() + '-' + crypto.randomUUID());
-const resultFile = path.join(base, 'test-results', 'backup-care-ui-result.json');
+const data = resolveContainedPath(base, '.test-data', 'backup-care-ui-' + Date.now() + '-' + crypto.randomUUID());
+const resultFile = resolveContainedPath(base, 'test-results', 'backup-care-ui-result.json');
 const startedAt = new Date().toISOString();
 const checks = [],
   errors = [],
@@ -628,7 +629,7 @@ function report(status, error) {
     ],
   };
   fs.writeFileSync(path.join(data, 'report.json'), JSON.stringify(value, null, 2));
-  fs.writeFileSync(resultFile, JSON.stringify(value, null, 2));
+  fs.writeFileSync(resolveContainedPath(base, resultFile), JSON.stringify(value, null, 2));
   return value;
 }
 (async () => {

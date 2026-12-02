@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Exercise the actual Electron IPC and dialog decisions against synthetic files.
 // Dialog stubs live only inside this test process; production code is unchanged.
@@ -17,8 +18,12 @@ const { gameStopped } = require('../src/core/environment.cjs');
 const { PROTOCOL } = require('../src/core/native-io.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const base = path.join(__dirname, '..');
-const data = fs.mkdtempSync(path.join(base, '.test-data', 'ipc-'));
-const source = path.join(data, 'synthetic-SaveGames');
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const run = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'ipc-'));
+const data = path.join(run, 'userdata');
+const source = path.join(run, 'synthetic-SaveGames');
+const exportDir = path.join(run, 'exports');
+fs.mkdirSync(exportDir);
 fs.mkdirSync(source);
 const original = syntheticSave({ full: true, inventory: [{ id: 10226, count: 4 }] });
 fs.writeFileSync(path.join(source, '1.sav'), original);
@@ -29,7 +34,7 @@ store.mutate({ type: 'note', value: '导出前的手札\n  保留空白。\n' })
 store.mutate({ type: 'craft-set', id: 'fusion-1002', quantity: 7 });
 store.mutate({ type: 'goal-add', title: '任务引用', source: { type: 'quest', id: 'quest-5200' } });
 store.mutate({ type: 'goal-add', title: '备料引用', source: { type: 'planner', id: 'current' } });
-const exported = path.join(data, 'export.json');
+const exported = path.join(exportDir, 'export.json');
 const incomingFile = path.join(data, 'incoming.json');
 const report = { data, checks: [], errors: [], startedAt: new Date().toISOString() };
 let app, win;
@@ -49,7 +54,7 @@ async function decisions(value) {
 }
 async function nativeIdleBackupFlow() {
   for (const autoBackup of [true, false]) {
-    const idleData = fs.mkdtempSync(path.join(base, '.test-data', 'native-idle-backup-'));
+    const idleData = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'native-idle-backup-'));
     const idleSource = path.join(idleData, '76561190000000000', 'SaveGames');
     fs.mkdirSync(idleSource, { recursive: true });
     fs.writeFileSync(path.join(idleSource, '1.sav'), original);
@@ -141,7 +146,7 @@ async function nativeIdleBackupFlow() {
   report.checks.push('native waiting keeps verified file backups, current connection pauses duplication, stale revision/other source do not pause, disconnect resumes and backup opt-out is retained');
 }
 async function firstBackupFlow() {
-  const firstData = fs.mkdtempSync(path.join(base, '.test-data', 'first-backup-'));
+  const firstData = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'first-backup-'));
   const firstSaveBase = path.join(firstData, 'Wandering_Sword', 'Saved');
   const firstSource = path.join(firstSaveBase, '76561190000000000', 'SaveGames');
   fs.mkdirSync(firstSource, { recursive: true });
@@ -298,6 +303,12 @@ async function firstBackupFlow() {
 
     assert.equal((await ok('exportJournal')).cancelled, true);
     assert.equal(fs.existsSync(exported), false);
+    const forbidden = path.join(data, 'export.json');
+    await decisions({ save: { canceled: false, filePath: forbidden } });
+    const denied = await invoke('exportJournal');
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /目录/);
+    assert.equal(fs.existsSync(forbidden), false);
     await decisions({ save: { canceled: false, filePath: exported } });
     await ok('exportJournal');
     const portable = JSON.parse(fs.readFileSync(exported, 'utf8'));
@@ -430,7 +441,7 @@ async function firstBackupFlow() {
     report.passed = true;
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(
-      path.join(base, 'test-results', 'integration-report.json'),
+      resolveContainedPath(base, 'test-results', 'integration-report.json'),
       JSON.stringify(report, null, 2),
     );
     console.log('Electron IPC integration PASS:', report.checks.length, 'flows, isolated at', data);

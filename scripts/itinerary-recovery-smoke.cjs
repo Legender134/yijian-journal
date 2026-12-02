@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Bounded source/candidate GUI check. Only isolated synthetic notes and saves.
 const fs = require('node:fs'),
@@ -18,9 +19,9 @@ const expectedExecutable = path.join(base, 'dist', 'v' + version, '逸剑手札-
 const override = process.env.YIJIAN_EXECUTABLE;
 if (override && path.resolve(override).toLowerCase() !== expectedExecutable.toLowerCase())
   throw Error('只接受本候选实际EXE');
-const results = path.join(base, 'test-results', 'itinerary-recovery-' + Date.now());
-const userData = path.join(results, 'userdata'),
-  saves = path.join(results, 'synthetic-SaveGames');
+const results = resolveContainedPath(base, 'test-results', 'itinerary-recovery-' + Date.now());
+const userData = resolveContainedPath(base, results, 'userdata'),
+  saves = resolveContainedPath(base, results, 'synthetic-SaveGames');
 fs.mkdirSync(saves, { recursive: true });
 const saveFile = path.join(saves, '0.sav');
 fs.writeFileSync(saveFile, syntheticSave({ full: true, inventory: [] }));
@@ -57,9 +58,9 @@ const original = structuredClone(owner().journey.itinerary),
 historyState.profiles[0].journeyTrash = [
   { id: 'historical-trip', kind: 'itinerary', record: original, deletedAt: '2026-10-09T01:00:00.000Z' },
 ];
-const historicalStore = new Store(path.join(results, 'historical-source'), catalog);
+const historicalStore = new Store(resolveContainedPath(base, results, 'historical-source'), catalog);
 historicalStore.importData(historyState);
-const protection = path.join(results, 'synthetic-history.yijian-protection');
+const protection = resolveContainedPath(base, results, 'synthetic-history.yijian-protection');
 const checks = [],
   errors = [];
 let app, page, companion;
@@ -189,7 +190,7 @@ function assertIndependent(p, before) {
     await page.keyboard.press('Escape');
     const beforeRestore = await current();
     await previewRestore(removed.id);
-    await page.screenshot({ path: path.join(results, 'full-recovery-preview.png'), animations: 'disabled' });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'full-recovery-preview.png'), animations: 'disabled' });
     await page.locator('[data-action="journey-trash-confirm"]').click();
     p = await until((p) => p.journey.itinerary.steps.length === 2);
     assert.deepEqual(p.journey.itinerary, original);
@@ -239,7 +240,7 @@ function assertIndependent(p, before) {
     text = await page.locator('#overlay').innerText();
     assert(text.includes('清空后后来选择的一程'));
     await page.screenshot({
-      path: path.join(results, 'cold-clear-recovery-preview.png'),
+      path: resolveContainedPath(base, results, 'cold-clear-recovery-preview.png'),
       animations: 'disabled',
     });
     await page.locator('[data-action="journey-trash-confirm"]').click();
@@ -323,7 +324,7 @@ function assertIndependent(p, before) {
       0,
     );
     await page.screenshot({
-      path: path.join(results, 'historical-itinerary-read-only.png'),
+      path: resolveContainedPath(base, results, 'historical-itinerary-read-only.png'),
       animations: 'disabled',
     });
     await historicalTrash.locator('[data-action="historical-journey-trash-detail"]').click();
@@ -344,7 +345,7 @@ function assertIndependent(p, before) {
     assert(!text.includes(B));
     assert(text.includes('个人安排'));
     await page.screenshot({
-      path: path.join(results, 'historical-itinerary-sources.png'),
+      path: resolveContainedPath(base, results, 'historical-itinerary-sources.png'),
       animations: 'disabled',
     });
     await page.keyboard.press('Escape');
@@ -355,7 +356,7 @@ function assertIndependent(p, before) {
     assert.equal(hash(), initialSaveHash);
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'result.json'),
+      resolveContainedPath(base, results, 'result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -373,11 +374,11 @@ function assertIndependent(p, before) {
     console.log(JSON.stringify({ status: 'PASS', checks, results }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'result.json'),
+      resolveContainedPath(base, results, 'result.json'),
       JSON.stringify({ status: 'FAIL', version, checks, errors, error: error.stack, results }, null, 2),
     );
     if (page && !page.isClosed())
-      await page.screenshot({ path: path.join(results, 'failure.png'), timeout: 10000 }).catch(() => {});
+      await page.screenshot({ path: resolveContainedPath(base, results, 'failure.png'), timeout: 10000 }).catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;
   } finally {

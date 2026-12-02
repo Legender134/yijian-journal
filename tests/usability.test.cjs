@@ -10,9 +10,13 @@ const { availableInventory, validateReservations } = require('../src/core/reserv
 const { materialPlan } = require('../src/core/material-plan.cjs');
 const { enrich } = require('../src/core/game-data.cjs');
 const catalog = require('../src/data/catalog.cjs');
-const root = () => fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-usability-'));
-test('operational results and node drafts survive restart without changing the journal', () => {
-  const dir = root();
+function root(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-usability-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+test('operational results and node drafts survive restart without changing the journal', (t) => {
+  const dir = root(t);
   new Store(dir, catalog);
   const bytes = fs.readFileSync(path.join(dir, 'journal.json'));
   const a = new Activity(dir);
@@ -33,8 +37,8 @@ test('operational results and node drafts survive restart without changing the j
   assert.throws(() => b.draft('../x', { label: '', note: '' }));
   assert.throws(() => b.draft('x', { label: '', note: 'x'.repeat(501) }));
 });
-test('activity recovers the previous draft and preserves the damaged primary', () => {
-  const dir = root(),
+test('activity recovers the previous draft and preserves the damaged primary', (t) => {
+  const dir = root(t),
     activity = new Activity(dir);
   activity.draft('checkpoint-1', { label: '重要选择', note: '原始草稿' });
   activity.record('info', '已打开预览');
@@ -44,8 +48,8 @@ test('activity recovers the previous draft and preserves the damaged primary', (
   assert.match(recovered.warning, /上一份/);
   assert.ok(fs.readdirSync(dir).some((n) => n.startsWith('activity.json.damaged-')));
 });
-test('failed draft writes do not claim persistence or replace the previous in-memory draft', () => {
-  const activity = new Activity(root());
+test('failed draft writes do not claim persistence or replace the previous in-memory draft', (t) => {
+  const activity = new Activity(root(t));
   activity.draft('checkpoint-1', { label: '', note: '已保存' });
   const before = fs.readFileSync(activity.file),
     rename = fs.renameSync;
@@ -66,8 +70,8 @@ test('failed draft writes do not claim persistence or replace the previous in-me
   activity.draft('checkpoint-1', { label: '', note: '重新保存' });
   assert.equal(new Activity(path.dirname(activity.file)).get().drafts['checkpoint-1'].note, '重新保存');
 });
-test('damaged activity still reads previous when preservation fails and never overwrites the original', () => {
-  const activity = new Activity(root());
+test('damaged activity still reads previous when preservation fails and never overwrites the original', (t) => {
+  const activity = new Activity(root(t));
   activity.draft('old', { label: '之前', note: '保留' });
   activity.record('info', 'previous retained');
   fs.writeFileSync(activity.file, 'corrupt');
@@ -90,8 +94,8 @@ test('damaged activity still reads previous when preservation fails and never ov
   assert.equal(new Activity(path.dirname(activity.file)).get().drafts.old.note, '保留');
   assert.ok(fs.readdirSync(path.dirname(activity.file)).some((n) => n.startsWith('activity.json.damaged-')));
 });
-test('draft capacity allows replacement, removal, and retry without changing other drafts', () => {
-  const activity = new Activity(root());
+test('draft capacity allows replacement, removal, and retry without changing other drafts', (t) => {
+  const activity = new Activity(root(t));
   for (let i = 0; i < 100; i++) activity.draft('node-' + i, { label: String(i), note: '保留 ' + i });
   const before = fs.readFileSync(activity.file);
   assert.throws(() => activity.draft('new', { label: 'new', note: 'pending' }), /100 份/);
@@ -142,8 +146,8 @@ test('active family summary preserves parent state and identifies active child s
   assert.equal(m.activeQuestFamilies[0].activeSteps[0].id, 5201);
   assert.equal(m.quests.find((q) => q.id === 5200).step, 4);
 });
-test('profile binding, stage confirmation, pinned goals and reservations stay per profile', () => {
-  const store = new Store(root(), catalog),
+test('profile binding, stage confirmation, pinned goals and reservations stay per profile', (t) => {
+  const store = new Store(root(t), catalog),
     original = store.get().activeProfileId;
   store.mutate({ type: 'goal-add', title: '重要起点' });
   const id = store.get().profiles[0].goals[0].id;

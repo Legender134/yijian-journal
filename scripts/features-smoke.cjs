@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, chooseCodexKind } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -12,8 +13,9 @@ const { encyclopedia } = require('../src/core/game-data.cjs'),
   { materialPlan } = require('../src/core/material-plan.cjs'),
   catalog = require('../src/data/catalog.cjs');
 const index = encyclopedia(),
-  base = path.resolve(__dirname, '..'),
-  data = fs.mkdtempSync(path.join(base, '.test-data', 'features-')),
+  base = path.resolve(__dirname, '..');
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'features-')),
   source = path.join(data, 'SaveGames');
 fs.mkdirSync(source);
 const wei = index.entries.find((e) => e.id === 'npc-10047'),
@@ -98,7 +100,7 @@ const shot = async (name) => {
       .toPNG()
       .toString('base64'),
   );
-  fs.writeFileSync(path.join(base, 'test-results', name + '.png'), Buffer.from(encoded, 'base64'));
+  fs.writeFileSync(resolveContainedPath(base, 'test-results', name + '.png'), Buffer.from(encoded, 'base64'));
 };
 (async () => {
   try {
@@ -428,7 +430,7 @@ const shot = async (name) => {
           e.scrollTop = 0;
         });
       await small.screenshot({
-        path: path.join(base, 'test-results', name + '.png'),
+        path: resolveContainedPath(base, 'test-results', name + '.png'),
         animations: 'disabled',
       });
       assert(
@@ -530,7 +532,7 @@ const shot = async (name) => {
   } finally {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(
-      path.join(base, 'test-results', 'features-smoke-report.json'),
+      resolveContainedPath(base, 'test-results', 'features-smoke-report.json'),
       JSON.stringify(report, null, 2),
     );
     if (app) await app.close();

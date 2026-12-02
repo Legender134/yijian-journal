@@ -118,8 +118,9 @@ test('craft input is bounded, validates identities and refuses unsafe inventory 
   assert.throws(() => validateCraftList(recipes.slice(0, 41).map((e) => ({ id: e.id, quantity: 1 }))));
   assert.throws(() => materialPlan([], { inventory: [{ id: 1, count: -1 }] }));
 });
-test('old journals remain compatible and per-profile craft state survives restart/import', () => {
+test('old journals remain compatible and per-profile craft state survives restart/import', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-crafts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const s = new Store(dir, catalog),
     originalProfile = s.get().activeProfileId;
   assert.equal(s.get().profiles[0].craftList, undefined);
@@ -132,7 +133,9 @@ test('old journals remain compatible and per-profile craft state survives restar
   s.mutate({ type: 'craft-set', profileId: originalProfile, id: recipes[0].id, quantity: 5 });
   const restarted = new Store(dir, catalog);
   assert.equal(restarted.get().profiles.find((p) => p.id === originalProfile).craftList[0].quantity, 5);
-  const imported = new Store(fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-craft-import-')), catalog);
+  const importDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-craft-import-'));
+  t.after(() => fs.rmSync(importDir, { recursive: true, force: true }));
+  const imported = new Store(importDir, catalog);
   imported.importData(restarted.get());
   assert.equal(imported.get().profiles.find((p) => p.id === originalProfile).craftList[0].quantity, 5);
   imported.mutate({ type: 'goal-add', title: '继续武当求助', source: { type: 'quest', id: 'quest-5200' } });

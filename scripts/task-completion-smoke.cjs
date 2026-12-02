@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -7,7 +8,7 @@ const { Store } = require('../src/core/store.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const base = path.resolve(__dirname, '..'),
-  out = path.join(base, '.test-data', 'task-completion-ui-' + Date.now());
+  out = resolveContainedPath(base, '.test-data', 'task-completion-ui-' + Date.now());
 const data = path.join(out, 'userdata'),
   source = path.join(out, 'synthetic-SaveGames'),
   file = path.join(source, '1.sav');

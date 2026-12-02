@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, chooseCodexKind, openJournalFilters } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -9,7 +10,7 @@ const { Store } = require('../src/core/store.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const base = path.resolve(__dirname, '..');
-const output = fs.mkdtempSync(path.join(base, '.test-data', 'live-guidance-'));
+const output = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'live-guidance-'));
 const data = path.join(output, 'state');
 const source = path.join(data, '76561190000000000', 'SaveGames');
 fs.mkdirSync(source, { recursive: true });

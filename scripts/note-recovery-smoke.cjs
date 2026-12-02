@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -7,10 +8,10 @@ const { _electron } = require('playwright');
 const { Store } = require('../src/core/store.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const base = path.resolve(__dirname, '..');
-const data = path.join(base, '.test-data', 'note-recovery-ui-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'note-recovery-ui-' + Date.now());
 const userData = path.join(data, 'userdata');
 fs.mkdirSync(data, { recursive: true });
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 const store = new Store(userData, catalog);
 store.mutate({ type: 'save-slot', mode: 'none', value: '' });
 const original = '\n合成随手记原文\n\n第二行 <script>literal</script>\n  尾部  ';
@@ -440,7 +441,7 @@ async function pendingClearChecks(companion) {
     };
     fs.writeFileSync(path.join(data, 'report.json'), JSON.stringify(result, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results', 'note-recovery-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'note-recovery-ui-result.json'),
       JSON.stringify(result, null, 2),
     );
   }

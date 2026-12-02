@@ -4,26 +4,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const base = path.join(__dirname, '..');
-const repository = path.resolve(base, '..', '..', '..');
-process.env.ELECTRON_OVERRIDE_DIST_PATH ||= path.join(repository, 'node_modules', 'electron', 'dist');
-const { _electron: electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { resolveRepoRoot, resolveElectronDist, createSmokeRun } = require('./smoke-paths.cjs');
+const base = resolveRepoRoot(__dirname);
 const packagedExecutable = process.env.YIJIAN_EXECUTABLE || '',
-  executablePath = packagedExecutable || require('electron'),
+  executablePath = packagedExecutable || path.join(resolveElectronDist(base, 'electron.exe'), 'electron.exe'),
   launchArgs = packagedExecutable ? [] : [base];
 const { Store } = require('../src/core/store.cjs');
 const { Timeline } = require('../src/core/timeline.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { exportProtection } = require('../src/core/migration.cjs');
 const { isolation } = require('../src/core/startup-recovery.cjs');
-const out = path.join(
-  repository,
-  '.test-data',
-  'maturity',
-  'implementation-startup-recovery',
-  'ui-' + Date.now(),
-);
-fs.mkdirSync(out, { recursive: true });
+const out = createSmokeRun(base, ['maturity', 'implementation-startup-recovery'], 'ui-');
+const { _electron: electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const data = path.join(out, 'userdata'),
   source = path.join(out, 'synthetic-export'),
   gameFiles = path.join(out, 'synthetic-game-files');

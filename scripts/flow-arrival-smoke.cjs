@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -7,7 +8,7 @@ const { Store } = require('../src/core/store.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const base = path.resolve(__dirname, '..');
-const output = fs.mkdtempSync(path.join(base, '.test-data', 'flow-arrival-'));
+const output = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'flow-arrival-'));
 const data = path.join(output, 'state');
 const source = path.join(data, 'SaveGames');
 fs.mkdirSync(source, { recursive: true });

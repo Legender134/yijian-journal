@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -9,8 +10,9 @@ const { Store } = require('../src/core/store.cjs'),
 const index = require('../src/data/game-index.json'),
   taskStep = require('../src/data/world-index.json').quests.find((q) => q.id === 'quest-5201'),
   catalog = require('../src/data/catalog.cjs');
-const base = path.resolve(__dirname, '..'),
-  data = fs.mkdtempSync(path.join(base, '.test-data', 'comparison-')),
+const base = path.resolve(__dirname, '..');
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'comparison-')),
   source = path.join(data, 'SaveGames');
 fs.mkdirSync(source);
 const extras = index.entries
@@ -175,7 +177,7 @@ let app;
     assert.equal(await win.locator('#compare-inventory-search').inputValue(), '精钢锭');
     assert.ok((await win.locator('.compare-item').innerText()).includes('+5'));
     await win.screenshot({
-      path: path.join(base, 'test-results', '12-comparison.png'),
+      path: resolveContainedPath(base, 'test-results', '12-comparison.png'),
       animations: 'disabled',
     });
     report.checks.push('quantity filters, search beyond first60rows and link-back preserve result and query');
@@ -310,7 +312,7 @@ let app;
   } finally {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(
-      path.join(base, 'test-results', 'comparison-smoke-report.json'),
+      resolveContainedPath(base, 'test-results', 'comparison-smoke-report.json'),
       JSON.stringify(report, null, 2),
     );
     if (app) await app.close();

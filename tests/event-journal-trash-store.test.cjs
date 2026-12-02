@@ -17,6 +17,7 @@ const { Saves } = require('../src/core/saves.cjs');
 const { Timeline } = require('../src/core/timeline.cjs');
 const { syntheticSave } = require('./fixtures.cjs');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-journal-trash-store-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const T0 = '2026-10-08T08:00:00.000Z';
 const T1 = '2026-10-09T08:00:00.000Z';
 const manual = {
@@ -81,7 +82,6 @@ function domainState(value) {
   const { journalEntries, journalTrash, updatedAt, ...domain } = value;
   return domain;
 }
-test.after(() => console.log('Retained synthetic trash-store fixtures: ' + root));
 
 test('one atomic commit moves mixed manual and system history; restore never replays goal, todo or gift state', () => {
   const store = fixture('mixed-events');

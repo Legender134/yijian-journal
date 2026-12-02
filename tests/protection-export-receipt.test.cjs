@@ -13,10 +13,11 @@ const migration = require('../src/core/migration.cjs');
 const { recordProtectionExportResult, protectionExportReceipt } = require('../src/core/backup-anomalies.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('./fixtures.cjs');
-function machine() {
+function machine(t) {
   const parent = process.env.YIJIAN_ANOMALY_TEST_ROOT || os.tmpdir();
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'yijian-export-receipt-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dataRoot = path.join(root, 'userdata'),
     source = path.join(root, 'synthetic-SaveGames');
   fs.mkdirSync(source);
@@ -56,8 +57,8 @@ function failRecording(m, status) {
     assert.equal(count, 1);
   };
 }
-test('failed export returns the exact durable receipt and a later success returns its own receipt', async () => {
-  const m = machine(),
+test('failed export returns the exact durable receipt and a later success returns its own receipt', async (t) => {
+  const m = machine(t),
     payload = path.join(m.saves.root, m.backup.id, 'files/1.sav');
   const original = fs.readFileSync(payload),
     source = fs.readFileSync(path.join(m.source, '1.sav'));
@@ -88,9 +89,9 @@ test('failed export returns the exact durable receipt and a later success return
   assert.equal(success.exportResult.file, success.file);
   assert.equal((await migration.previewProtection({ file: success.file })).backups[0].id, m.backup.id);
 });
-test('real EIO distinguishes initial recording, failure recording, and recording after publication', async () => {
+test('real EIO distinguishes initial recording, failure recording, and recording after publication', async (t) => {
   for (const status of ['running', 'failed', 'success']) {
-    const m = machine(),
+    const m = machine(t),
       output = path.join(m.root, status + '.yijian-protection');
     recordProtectionExportResult(m.dataRoot, { status: 'success', file: 'old-success', message: '旧成功' });
     if (status === 'failed') fs.writeFileSync(path.join(m.saves.root, m.backup.id, 'manifest.json'), '{');
@@ -322,6 +323,7 @@ test('publication compatibility wrapping preserves the durable failure receipt',
     path,
     isTest: true,
     app: { getPath: () => 'synthetic-userdata' },
+    recoveredIsolation: null,
     Date,
     protectionArchives: { assertSeparated() {} },
     protectionExportReceipt,

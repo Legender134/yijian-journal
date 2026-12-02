@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Real source / exact packaged assistant UI, isolated synthetic saves only.
 const fs = require('node:fs');
@@ -22,7 +23,7 @@ const expectedExecutable = path.join(
 const override = process.env.YIJIAN_EXECUTABLE;
 if (override && path.resolve(override).toLowerCase() !== expectedExecutable.toLowerCase())
   throw Error('只接受本候选打包的逸剑手札.exe作为UI测试目标');
-const data = path.join(base, '.test-data', 'quest-output-ui-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'quest-output-ui-' + Date.now());
 const userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames');
 fs.mkdirSync(source, { recursive: true });

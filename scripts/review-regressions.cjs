@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath, reviewReportSuffix } = require('./smoke-paths.cjs');
 const {
   openMainPage,
   chooseCodexKind,
@@ -21,11 +22,13 @@ const gameIndex = require('../src/core/game-data.cjs').encyclopedia();
 const { selectProgress, progressValue } = require('./progress-settings.cjs');
 const base = path.resolve(__dirname, '..');
 const version = require('../package.json').version;
-const reportFile = path.join(
+const suffix = reviewReportSuffix(process.env.YIJIAN_REVIEW_REPORT_SUFFIX);
+const reportPath = () => resolveContainedPath(
   base,
   'test-results',
-  `review-regressions-${version}${process.env.YIJIAN_REVIEW_REPORT_SUFFIX || ''}.json`,
+  `review-regressions-${version}${suffix}.json`,
 );
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
 const report = {
   version,
   executable: process.env.YIJIAN_EXECUTABLE || 'development Electron',
@@ -35,7 +38,7 @@ const report = {
   externalRequests: [],
 };
 const makeData = (name) => {
-  const dir = fs.mkdtempSync(path.join(base, '.test-data', `review-${name}-`));
+  const dir = fs.mkdtempSync(resolveContainedPath(base, '.test-data', `review-${name}-`));
   report[name + 'Data'] = dir;
   return dir;
 };
@@ -53,7 +56,7 @@ const timeline = (dir) =>
   JSON.parse(fs.readFileSync(path.join(dir, 'game-timeline', 'timeline.json'), 'utf8'));
 const check = (name, facts) => {
   report.cases.push({ name, passed: true, ...facts });
-  fs.writeFileSync(reportFile, JSON.stringify({ ...report, inProgress: true }, null, 2));
+  fs.writeFileSync(reportPath(), JSON.stringify({ ...report, inProgress: true }, null, 2));
   console.log('PASS:', name);
 };
 const launch = async (data, tray = false) => {
@@ -423,10 +426,10 @@ async function importBusyFeedback() {
     const native = await app.browserWindow(win),
       png = await native.evaluate(async (w) => (await w.capturePage()).toPNG().toString('base64'));
     fs.writeFileSync(
-      path.join(
+      resolveContainedPath(
         base,
         'test-results',
-        'import-busy-feedback-' + version + (process.env.YIJIAN_REVIEW_REPORT_SUFFIX || '') + '.png',
+        'import-busy-feedback-' + version + suffix + '.png',
       ),
       Buffer.from(png, 'base64'),
     );
@@ -533,10 +536,10 @@ async function detailReadability() {
     const native = await app.browserWindow(win),
       png = await native.evaluate(async (w) => (await w.capturePage()).toPNG().toString('base64'));
     fs.writeFileSync(
-      path.join(
+      resolveContainedPath(
         base,
         'test-results',
-        name + '-' + version + (process.env.YIJIAN_REVIEW_REPORT_SUFFIX || '') + '.png',
+        name + '-' + version + suffix + '.png',
       ),
       Buffer.from(png, 'base64'),
     );
@@ -691,10 +694,10 @@ async function searchReadability() {
     );
     await contrastStates('100');
     await win.screenshot({
-      path: path.join(
+      path: resolveContainedPath(
         base,
         'test-results',
-        'search-readability-100-' + version + (process.env.YIJIAN_REVIEW_REPORT_SUFFIX || '') + '.png',
+        'search-readability-100-' + version + suffix + '.png',
       ),
       animations: 'disabled',
     });
@@ -2416,8 +2419,12 @@ async function unreadableProgressAndImport() {
 }
 
 async function importedReferences() {
-  const data = makeData('import-references'),
-    source = path.join(data, 'SaveGames');
+  const run = makeData('import-references'),
+    data = path.join(run, 'userdata'),
+    source = path.join(run, 'SaveGames'),
+    exportDir = path.join(run, 'exports'),
+    file = path.join(exportDir, 'exported-journal.json');
+  fs.mkdirSync(exportDir);
   fs.mkdirSync(source);
   const original = save(10, 1, 3661);
   fs.writeFileSync(path.join(source, '1.sav'), original);
@@ -2447,7 +2454,14 @@ async function importedReferences() {
     // Shared Settings changed the profile itself; restore the pinned import fixture.
     await selectProgress(win, '1.sav', { reopen: false });
     await nav(win, 'settings');
-    const file = path.join(data, 'exported-journal.json');
+    const forbidden = path.join(data, 'exported-journal.json');
+    await app.evaluate(({ dialog }, target) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+    }, forbidden);
+    const denied = await win.evaluate(() => window.journal.exportJournal());
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /目录/);
+    assert.equal(fs.existsSync(forbidden), false);
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
@@ -2459,6 +2473,7 @@ async function importedReferences() {
     await win.locator('[data-persist-detail="settings-data"] > summary').click();
     await win.locator('[data-action="export"]').click();
     await win.waitForFunction(() => document.querySelector('.toast')?.textContent.includes('导出'));
+    assert.equal(JSON.parse(fs.readFileSync(file)).profiles.length, 2);
     const before = fs.readFileSync(path.join(data, 'journal.json'));
     await win.locator('[data-action="import"]').click();
     const prompt = await app.evaluate(() => global.testImportPrompt);
@@ -2594,7 +2609,7 @@ async function customOpacityImport() {
   } finally {
     if (running) await running.app.close().catch(() => {});
     report.finishedAt = new Date().toISOString();
-    fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+    fs.writeFileSync(reportPath(), JSON.stringify(report, null, 2));
     console.log(report);
   }
 })();

@@ -1,6 +1,7 @@
 'use strict';
 // Explicit Windows development toolchain; all files, grants and processes are
 // synthetic and stay in a fresh ignored directory. Never loads UE4SS or a game.
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -15,10 +16,12 @@ if (process.platform !== 'win32' || args.length !== 2 || args[0] !== '--out-dir'
   );
 if (process.env.YIJIAN_TOOLCHAIN_ID !== toolchain || !process.env.YIJIAN_CL)
   throw Error('Explicitly configure the pinned Microsoft compiler/SDK: ' + toolchain);
+const testData = resolveContainedPath(base, '.test-data');
 const out = path.resolve(args[1]);
-const relative = path.relative(path.join(base, '.test-data'), out);
+const relative = path.relative(testData, out);
 if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || fs.existsSync(out))
   throw Error('Choose a fresh directory inside this repository .test-data; existing evidence is preserved');
+resolveContainedPath(base, '.test-data', relative);
 fs.mkdirSync(out, { recursive: true });
 const hash = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const provenance = JSON.parse(fs.readFileSync(path.join(base, 'src/game-bridge/provenance.json')));

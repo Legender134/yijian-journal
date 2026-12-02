@@ -109,11 +109,12 @@ test('protection preconditions identify that selection and work have not started
   assert.equal(s.context.protectionJobPromise, null);
 });
 
-function restoreSetup({ answer = 1, failPrepare = false, failRestore = false, local = false } = {}) {
+function restoreSetup(t, { answer = 1, failPrepare = false, failRestore = false, local = false } = {}) {
   const { Activity } = require('../src/core/activity.cjs');
   const parent = path.join(__dirname, '..', '.test-data', 'restore-receipt');
   fs.mkdirSync(parent, { recursive: true });
   const directory = fs.mkdtempSync(path.join(parent, 'synthetic-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const activity = new Activity(directory),
     calls = [],
     events = [];
@@ -180,9 +181,9 @@ function restoreSetup({ answer = 1, failPrepare = false, failRestore = false, lo
   return { handler, activity, directory, calls, events, context };
 }
 
-test('history restore leaves a persistent receipt identifying target and verified protection copy', async () => {
+test('history restore leaves a persistent receipt identifying target and verified protection copy', async (t) => {
   const { Activity } = require('../src/core/activity.cjs');
-  const s = restoreSetup();
+  const s = restoreSetup(t);
   const result = await s.handler({}, 'archive', 'history-backup');
   assert.equal(result.restored, 2);
   assert.deepEqual(s.calls, ['prepare', 'restore']);
@@ -198,9 +199,9 @@ test('history restore leaves a persistent receipt identifying target and verifie
   );
 });
 
-test('history restore cancellation and failed verification or restore never leave a success receipt', async () => {
+test('history restore cancellation and failed verification or restore never leave a success receipt', async (t) => {
   for (const flags of [{ answer: 0 }, { failPrepare: true }, { failRestore: true }]) {
-    const s = restoreSetup(flags);
+    const s = restoreSetup(t, flags);
     if (flags.answer === 0) {
       assert.equal((await s.handler({}, 'archive', 'history-backup')).cancelled, true);
       assert.deepEqual(s.calls, []);
@@ -210,8 +211,8 @@ test('history restore cancellation and failed verification or restore never leav
   }
 });
 
-test('history restore remains successful when its receipt cannot be written, with the existing warning', async () => {
-  const s = restoreSetup();
+test('history restore remains successful when its receipt cannot be written, with the existing warning', async (t) => {
+  const s = restoreSetup(t);
   s.activity.record = () => {
     throw Error('synthetic disk fault');
   };
@@ -222,9 +223,9 @@ test('history restore remains successful when its receipt cannot be written, wit
   );
 });
 
-test('local complete restore records the actual target and protection copy after success and survives cold reopening', async () => {
+test('local complete restore records the actual target and protection copy after success and survives cold reopening', async (t) => {
   const { Activity } = require('../src/core/activity.cjs');
-  const s = restoreSetup({ local: true });
+  const s = restoreSetup(t, { local: true });
   assert.equal((await s.handler({}, 'local-backup')).restored, 2);
   assert.deepEqual(s.calls, ['verify', 'restore']);
   const receipt = new Activity(s.directory).get().events[0];
@@ -236,9 +237,9 @@ test('local complete restore records the actual target and protection copy after
   );
 });
 
-test('local complete restore cancellation and verification or restore failure never record a successful operation', async () => {
+test('local complete restore cancellation and verification or restore failure never record a successful operation', async (t) => {
   for (const flags of [{ answer: 0 }, { failPrepare: true }, { failRestore: true }]) {
-    const s = restoreSetup({ ...flags, local: true });
+    const s = restoreSetup(t, { ...flags, local: true });
     if (flags.answer === 0) {
       assert.equal((await s.handler({}, 'local-backup')).cancelled, true);
       assert.deepEqual(s.calls, ['verify']);
@@ -248,8 +249,8 @@ test('local complete restore cancellation and verification or restore failure ne
   }
 });
 
-test('a completed local restore remains successful if saving its receipt fails, with the existing recording warning', async () => {
-  const s = restoreSetup({ local: true });
+test('a completed local restore remains successful if saving its receipt fails, with the existing recording warning', async (t) => {
+  const s = restoreSetup(t, { local: true });
   s.activity.record = () => {
     throw Error('synthetic activity write fault');
   };

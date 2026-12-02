@@ -1,8 +1,7 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { createFlowProjector, flowSnapshot } = require('../src/core/flow.cjs');
 const { encyclopedia } = require('../src/core/game-data.cjs');
 const guide = require('../src/data/flow-guide.cjs');
@@ -58,21 +57,9 @@ function visibleText(html) {
   }
   return unescape(result);
 }
-const moduleUrls = new Map();
-function rendererUrl(name) {
-  if (moduleUrls.has(name)) return moduleUrls.get(name);
-  let source = fs.readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8');
-  source = source.replace(
-    /from '(\.\.?\/[^']+)'/g,
-    (_, dependency) => 'from ' + JSON.stringify(rendererUrl(path.posix.join(path.posix.dirname(name), dependency))),
-  );
-  const url = 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-  moduleUrls.set(name, url);
-  return url;
-}
 const views = Promise.all([
-  import(rendererUrl('flow-views.js')),
-  import(rendererUrl('entity-references.js')),
+  loadRenderer('flow-views.js'),
+  loadRenderer('entity-references.js'),
 ]).then(([{ createFlowViews }, { createEntityReferences }]) => {
   const index = encyclopedia();
   const references = createEntityReferences({

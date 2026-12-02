@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 // Deterministic malformed-input audit. Synthetic buffers only; no game files.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,8 +19,10 @@ if (isMainThread) {
   }, 45000);
   worker.on('message', (result) => {
     clearTimeout(timer);
+    const reportFile = resolveContainedPath(path.resolve(__dirname, '..'), 'test-results', 'reader-boundaries.json');
+    fs.mkdirSync(path.dirname(reportFile), { recursive: true });
     fs.writeFileSync(
-      path.join(__dirname, '../test-results/reader-boundaries.json'),
+      reportFile,
       JSON.stringify({ startedAt: started, finishedAt: new Date().toISOString(), ...result }, null, 2),
     );
     console.log(`Reader boundary audit PASS: ${result.cases} inputs; no throws or input mutations`);

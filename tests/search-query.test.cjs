@@ -1,16 +1,13 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path');
-const source = fs.readFileSync(path.join(__dirname, '../src/renderer/search-query.js'), 'utf8');
-const modulePromise = import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+const modulePromise = loadRenderer('search-query.js');
 const entries = require('../src/data/game-index.json').entries;
 async function catalogueView() {
-  const { pathToFileURL } = require('node:url');
   const [{ createGameViews }, { createQualityText }] = await Promise.all([
-    import(pathToFileURL(path.join(__dirname, '../src/renderer/game-views.js')).href),
-    import(pathToFileURL(path.join(__dirname, '../src/renderer/quality.js')).href),
+    loadRenderer('game-views.js'),
+    loadRenderer('quality.js'),
   ]);
   const index = require('../src/data/game-index.json'),
     esc = (value) =>

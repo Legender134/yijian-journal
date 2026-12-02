@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const { _electron: electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs');
@@ -11,7 +12,7 @@ const { Store } = require('../src/core/store.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.join(__dirname, '..');
-const evidence = path.join(base, 'test-results', 'recipe-discovery');
+const evidence = resolveContainedPath(base, 'test-results', 'recipe-discovery');
 fs.mkdirSync(evidence, { recursive: true });
 const flavor = process.env.YIJIAN_EXECUTABLE ? 'exe' : 'source';
 const run = fs.mkdtempSync(path.join(evidence, `ui-${flavor}-`));

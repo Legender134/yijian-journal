@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
@@ -8,7 +9,8 @@ const { Store } = require('../src/core/store.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const version = require('../package.json').version;
 const base = path.resolve(__dirname, '..');
-const data = fs.mkdtempSync(path.join(base, '.test-data', 'app-update-ui-'));
+fs.mkdirSync(resolveContainedPath(base, '.test-data'), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'app-update-ui-'));
 const fixture = path.join(data, 'update-fixture');
 fs.mkdirSync(fixture);
 new Store(data, catalog);
@@ -95,7 +97,9 @@ async function screenshot(page, name) {
       page !== win,
     ),
   );
-  fs.writeFileSync(path.join(base, 'test-results', name), Buffer.from(encoded, 'base64'));
+  const file = resolveContainedPath(base, 'test-results', name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(encoded, 'base64'));
 }
 (async () => {
   try {

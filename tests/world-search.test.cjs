@@ -1,20 +1,9 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path');
 const { encyclopedia } = require('../src/core/game-data.cjs');
-const read = (name) => fs.readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8');
-const dataURL = (source) => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-const moduleURL = (name) =>
-  dataURL(
-    read(name).replace(
-      /from '(\.\.?\/[^']+)'/g,
-      (_, dependency) =>
-        'from ' + JSON.stringify(moduleURL(path.posix.join(path.posix.dirname(name), dependency))),
-    ),
-  );
-const loaded = import(moduleURL('world-views.js'));
+const loaded = loadRenderer('world-views.js');
 const esc = (value) =>
   String(value ?? '').replace(
     /[&<>"']/g,

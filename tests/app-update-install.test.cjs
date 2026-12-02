@@ -22,6 +22,7 @@ process.env.YIJIAN_TEST_DATA = isolated;
 test.after(() => {
   if (priorTestData === undefined) delete process.env.YIJIAN_TEST_DATA;
   else process.env.YIJIAN_TEST_DATA = priorTestData;
+  fs.rmSync(isolated, { recursive: true, force: true });
 });
 const top = '逸剑手札-win32-x64/';
 

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, chooseCodexKind } = require('./ui-smoke-actions.cjs');
 const { _electron: electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fs = require('node:fs');
@@ -10,8 +11,8 @@ const { Timeline } = require('../src/core/timeline.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.join(__dirname, '..'),
-  data = path.join(base, '.test-data', `smoke-${Date.now()}`),
-  results = path.join(base, 'test-results');
+  data = resolveContainedPath(base, '.test-data', `smoke-${Date.now()}`),
+  results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(results, { recursive: true });
 fs.mkdirSync(data, { recursive: true });
 const fakeSaves = path.join(data, 'fixture-SaveGames');
@@ -460,11 +461,11 @@ async function entityPreview(page, trigger, expected, name, throughRefresh = fal
     );
     await captureNative(page, {
       animations: 'disabled',
-      path: path.join(results, name + '-transfer-failure.png'),
+      path: resolveContainedPath(base, results, name + '-transfer-failure.png'),
     });
     throw error;
   }
-  await captureNative(page, { animations: 'disabled', path: path.join(results, name + '.png') });
+  await captureNative(page, { animations: 'disabled', path: resolveContainedPath(base, results, name + '.png') });
   // Capture can yield to native window events; send Esc only to a visible preview.
   await hoverEntry();
   await preview.waitFor({ state: 'visible' });
@@ -510,7 +511,7 @@ async function taskMaterialReturn(page, title, screenshot) {
   assert.match(await page.locator('#entity-preview').innerText(), /张樵夫/);
   await captureNative(page, {
     animations: 'disabled',
-    path: path.join(results, screenshot + '-keyboard.png'),
+    path: resolveContainedPath(base, results, screenshot + '-keyboard.png'),
   });
   await page.keyboard.press('Escape');
   await page.locator('.drawer-body').evaluate((el) => (el.scrollTop += 10));
@@ -555,7 +556,7 @@ async function taskMaterialReturn(page, title, screenshot) {
   assert.equal(await material.evaluate((el) => document.activeElement === el), true);
   await page.waitForTimeout(300);
   assert.equal(await page.locator('#entity-preview').isVisible(), false);
-  await captureNative(page, { animations: 'disabled', path: path.join(results, screenshot + '.png') });
+  await captureNative(page, { animations: 'disabled', path: resolveContainedPath(base, results, screenshot + '.png') });
   await page.locator('[data-action="close-overlay"]').click();
 }
 async function referenceFocusContinuity(page, trigger, surface) {
@@ -593,7 +594,7 @@ async function referenceFocusContinuity(page, trigger, surface) {
   assert.equal(await page.locator('#entity-preview').isVisible(), false);
   await captureNative(page, {
     animations: 'disabled',
-    path: path.join(results, '01-' + surface + '-reference-focus-update.png'),
+    path: resolveContainedPath(base, results, '01-' + surface + '-reference-focus-update.png'),
   });
   await old.dispose();
 }
@@ -607,7 +608,7 @@ async function privateItemConnections(page, surface) {
   }
   await captureNative(page, {
     animations: 'disabled',
-    path: path.join(results, '01-' + surface + '-same-name-search.png'),
+    path: resolveContainedPath(base, results, '01-' + surface + '-same-name-search.png'),
   });
   await page.locator('#global-search').fill('秦烈');
   const person = page.locator('.search-result[data-id="npc-10023"]');
@@ -628,7 +629,7 @@ async function privateItemConnections(page, surface) {
   await qin.scrollIntoViewIfNeeded();
   await captureNative(page, {
     animations: 'disabled',
-    path: path.join(results, '01-' + surface + '-private-holders.png'),
+    path: resolveContainedPath(base, results, '01-' + surface + '-private-holders.png'),
   });
   await qin.click();
   assert.match(await page.locator('[data-npc-template] > h3').innerText(), /35/);
@@ -640,7 +641,7 @@ async function privateItemConnections(page, surface) {
   assert.equal(await formula.evaluate((el) => document.activeElement === el), true);
   await captureNative(page, {
     animations: 'disabled',
-    path: path.join(results, '01-' + surface + '-private-back.png'),
+    path: resolveContainedPath(base, results, '01-' + surface + '-private-back.png'),
   });
   await page.locator('[data-action="close-overlay"]').click();
 }
@@ -708,7 +709,7 @@ async function companionReferenceSync(page) {
     assert.match(await page.locator('[data-task-relations]').innerText(), /采矿.*需 4 件 进行中/s);
     await captureNative(page, {
       animations: 'disabled',
-      path: path.join(results, '01-companion-reference-synchronized.png'),
+      path: resolveContainedPath(base, results, '01-companion-reference-synchronized.png'),
     });
   } finally {
     const close = page.locator('[data-action="close-overlay"]');
@@ -757,7 +758,7 @@ async function guideAndSearchHandoff(main, compact) {
   assert((await main.locator('.drawer-body').evaluate((el) => el.scrollTop)) > 0);
   await captureNative(main, {
     animations: 'disabled',
-    path: path.join(results, '01-guide-history-handoff.png'),
+    path: resolveContainedPath(base, results, '01-guide-history-handoff.png'),
   });
   await main.locator('[data-action="close-overlay"]').click();
   await app.evaluate(({ BrowserWindow }, bounds) => {
@@ -796,7 +797,7 @@ async function guideAndSearchHandoff(main, compact) {
   assert.equal(await main.locator('.search-result[data-action="search-goal"]').count(), 9);
   await captureNative(main, {
     animations: 'disabled',
-    path: path.join(results, '01-all-personal-search-handoff.png'),
+    path: resolveContainedPath(base, results, '01-all-personal-search-handoff.png'),
   });
   await main.locator('[data-action="close-overlay"]').click();
   await main.locator('[data-action="compact"]').first().click();
@@ -858,7 +859,7 @@ async function companionHomeInventorySync(page) {
       assert.equal(await page.locator('.drawer').count(), 0, 'home preview sync needs no detail navigation');
       await captureNative(page, {
         animations: 'disabled',
-        path: path.join(results, '01-companion-home-inventory-' + count + '.png'),
+        path: resolveContainedPath(base, results, '01-companion-home-inventory-' + count + '.png'),
       });
       await page.keyboard.press('Escape');
       await page.keyboard.press('Tab');
@@ -972,7 +973,7 @@ async function companionHomeInventorySync(page) {
         .evaluate((el) => el.open),
       true,
     );
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '01-home.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '01-home.png') });
     await entityPreview(
       win,
       win.locator('[data-flow] [data-id="npc-5003"]').first(),
@@ -1086,7 +1087,7 @@ async function companionHomeInventorySync(page) {
     );
     await captureNative(win, {
       animations: 'disabled',
-      path: path.join(results, '01-task-materials-handoff.png'),
+      path: resolveContainedPath(base, results, '01-task-materials-handoff.png'),
     });
     await win.locator('[data-action="compact"]').first().click();
     await choiceCompact.locator('.companion-tabs [data-id="home"]').click();
@@ -1121,7 +1122,7 @@ async function companionHomeInventorySync(page) {
     );
     await captureNative(win, {
       animations: 'disabled',
-      path: path.join(results, '01-duel-reading-handoff.png'),
+      path: resolveContainedPath(base, results, '01-duel-reading-handoff.png'),
     });
     await win.locator('[data-action="compact"]').first().click();
     assert.equal(await sourceDuel.evaluate((el) => el.open), true);
@@ -1149,7 +1150,7 @@ async function companionHomeInventorySync(page) {
     assert.equal(await win.locator('.entity-relation-row').count(), 3);
     await captureNative(win, {
       animations: 'disabled',
-      path: path.join(results, '01-same-name-history-handoff.png'),
+      path: resolveContainedPath(base, results, '01-same-name-history-handoff.png'),
     });
     await win.locator('.entity-relation-row [data-action="database-detail"]').nth(1).click();
     await win.locator('.drawer h1').waitFor();
@@ -1173,7 +1174,7 @@ async function companionHomeInventorySync(page) {
     await win.locator('.person-gifts .history-pagination').getByText('共 69 种 · 第 3 / 3 页').waitFor();
     await captureNative(win, {
       animations: 'disabled',
-      path: path.join(results, '01-gift-page-handoff.png'),
+      path: resolveContainedPath(base, results, '01-gift-page-handoff.png'),
     });
     await win.locator('[data-action="close-overlay"]').first().click();
     await win.locator('[data-action="compact"]').first().click();
@@ -1327,7 +1328,7 @@ async function companionHomeInventorySync(page) {
     assert.equal(await sameAlternatives.locator('[data-action="database-detail"]').count(), 5);
     await captureNative(choiceCompact, {
       animations: 'disabled',
-      path: path.join(results, '01-companion-material-alternatives.png'),
+      path: resolveContainedPath(base, results, '01-companion-material-alternatives.png'),
     });
     await materialsBeforeUpdate.dispose();
     assert(
@@ -1413,14 +1414,14 @@ async function companionHomeInventorySync(page) {
       assert.equal(density.overflow, false);
       await captureNative(choiceCompact, {
         animations: 'disabled',
-        path: path.join(results, `01-compact-width-${width}.png`),
+        path: resolveContainedPath(base, results, `01-compact-width-${width}.png`),
       });
     }
     await compactNative.evaluate((win, bounds) => win.setBounds(bounds), compactBounds);
     await compactNative.dispose();
     await captureNative(choiceCompact, {
       animations: 'disabled',
-      path: path.join(results, '01-compact-first-screen.png'),
+      path: resolveContainedPath(base, results, '01-compact-first-screen.png'),
     });
     const compactChoiceDetails = choiceCompact.locator('.flow-choice-details');
     await compactChoiceDetails.locator(':scope > summary').click();
@@ -1434,7 +1435,7 @@ async function companionHomeInventorySync(page) {
     });
     await captureNative(choiceCompact, {
       animations: 'disabled',
-      path: path.join(results, '01-compact-current-choice.png'),
+      path: resolveContainedPath(base, results, '01-compact-current-choice.png'),
     });
     await choiceCompact.locator('[data-action="companion-layout"]').click();
     await choiceCompact.locator('[data-action="companion-display"]').click();
@@ -1517,7 +1518,7 @@ async function companionHomeInventorySync(page) {
     assert.equal(await choiceCompact.locator('.compact-body').evaluate((body) => body.scrollTop), 0);
     await captureNative(choiceCompact, {
       animations: 'disabled',
-      path: path.join(results, '01-compact-duels.png'),
+      path: resolveContainedPath(base, results, '01-compact-duels.png'),
     });
     await innChallenge.locator(':scope > summary').click();
     assert.match(await innChallenge.innerText(), /到场核对.*已穿装备/s);
@@ -1599,7 +1600,7 @@ async function companionHomeInventorySync(page) {
     assert.equal(await baiReward.getAttribute('aria-describedby'), 'entity-preview');
     await captureNative(choiceCompact, {
       animations: 'disabled',
-      path: path.join(results, '01-compact-duel-reward-preview.png'),
+      path: resolveContainedPath(base, results, '01-compact-duel-reward-preview.png'),
     });
     await baiReward.click();
     await choiceCompact.locator('.drawer h1').filter({ hasText: '无影飞箭' }).waitFor();
@@ -1724,7 +1725,7 @@ async function companionHomeInventorySync(page) {
       assert(position.bottom <= position.height, scenario.id + ' recommendation stays on the first screen');
       await captureNative(choiceCompact, {
         animations: 'disabled',
-        path: path.join(results, `01-${scenario.id}.png`),
+        path: resolveContainedPath(base, results, `01-${scenario.id}.png`),
       });
       if (scenario.detailsExpected) {
         await card.locator('.flow-choice-details > summary').click();
@@ -1762,7 +1763,7 @@ async function companionHomeInventorySync(page) {
         );
         await captureNative(choiceCompact, {
           animations: 'disabled',
-          path: path.join(results, '01-codex-advice-back.png'),
+          path: resolveContainedPath(base, results, '01-codex-advice-back.png'),
         });
         await choiceCompact.locator('[data-action="close-overlay"]').click();
       }
@@ -1822,7 +1823,7 @@ async function companionHomeInventorySync(page) {
       });
       await captureNative(choiceCompact, {
         animations: 'disabled',
-        path: path.join(results, `01-stage-${main}-risk-summary.png`),
+        path: resolveContainedPath(base, results, `01-stage-${main}-risk-summary.png`),
       });
     }
     fs.writeFileSync(path.join(fakeSaves, '2.sav'), beforeNpcProbe);
@@ -1916,7 +1917,7 @@ async function companionHomeInventorySync(page) {
     assert.match(await rosterWarning.innerText(), /商葶苧.*叶飞.*冷无情/s);
     await captureNative(win, {
       animations: 'disabled',
-      path: path.join(results, '01-late-roster-preparation.png'),
+      path: resolveContainedPath(base, results, '01-late-roster-preparation.png'),
     });
     fs.writeFileSync(
       path.join(fakeSaves, '2.sav'),
@@ -2046,7 +2047,7 @@ async function companionHomeInventorySync(page) {
     );
     await win.locator('.drawer-actions [data-action="favorite"]').click();
     await win.waitForTimeout(250);
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '02-detail.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '02-detail.png') });
     await win.locator('[data-action="close-overlay"]').click();
     await openMainPage(win, 'goals');
     await win.locator('[data-action="entry-goal"]').first().click();
@@ -2067,7 +2068,7 @@ async function companionHomeInventorySync(page) {
     const swordStats = win.locator('[data-item-statistics]');
     assert.match(await swordStats.innerText(), /装备基础数值.*637\.89.*15%/s);
     assert.equal(await swordStats.locator('.item-random-stats').evaluate((el) => el.open), false);
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '10-item-base-stats.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '10-item-base-stats.png') });
     await swordStats.locator('.item-random-stats > summary').click();
     assert.match(await swordStats.locator('.item-random-stats').innerText(), /172.*4\.5%/s);
     await win.locator('[data-action="close-overlay"]').click();
@@ -2085,7 +2086,7 @@ async function companionHomeInventorySync(page) {
     );
     await captureNative(win, {
       animations: 'disabled',
-      path: path.join(results, '10-item-use-conditions.png'),
+      path: resolveContainedPath(base, results, '10-item-use-conditions.png'),
     });
     await boneConditions.locator('[data-id="item-10486"]').click();
     assert.match(await win.locator('.drawer .game-detail-title h1').innerText(), /惔神秘鉴/);
@@ -2106,7 +2107,7 @@ async function companionHomeInventorySync(page) {
     await win.locator('.shop-stock summary').click();
     await win.locator('.shop-stock [data-id="item-100304"]').click();
     assert.ok((await win.locator('.item-teaches').innerText()).includes('下品清灵丹'));
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '10-recipe-learning.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '10-recipe-learning.png') });
     await win.locator('[data-action="close-overlay"]').click();
     await win.waitForTimeout(300);
     assert.equal(await win.locator('#entity-preview').isVisible(), false);
@@ -2123,7 +2124,7 @@ async function companionHomeInventorySync(page) {
     await assertSharedProgressUi(win);
     await win.locator('[data-action="recipe-goal"]').click();
     await win.waitForTimeout(250);
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '07-recipe.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '07-recipe.png') });
     await win.locator('[data-action="close-overlay"]').click();
     await win.locator('#list-search').fill('水煮鱼');
     await win.locator('.database-card[data-id="cooking-102"]').click();
@@ -2161,7 +2162,7 @@ async function companionHomeInventorySync(page) {
     await win.locator('[data-action="drawer-back"]').click();
     await win.locator('[data-action="drawer-back"]').click();
     assert.equal(await win.locator('#recipe-quantity').inputValue(), '3');
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '09-cooking.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '09-cooking.png') });
     await win.locator('[data-action="close-overlay"]').click();
     await selectProgressReference(win, '@latest', 'database');
     await chooseCodexKind(win, '人物');
@@ -2180,7 +2181,7 @@ async function companionHomeInventorySync(page) {
     await win.locator('[data-action="backup-confirm"]').click();
     await win.waitForSelector('.backup-row');
     await win.locator('[data-action="verify"]').first().click();
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '03-saves.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '03-saves.png') });
     await win.locator('[data-action="backup-preview"]').first().click();
     await win.locator('.comparison-grid').waitFor();
     assert.ok((await win.locator('.drawer').innerText()).includes('完全一致'));
@@ -2208,7 +2209,7 @@ async function companionHomeInventorySync(page) {
     await win.locator('#save-inventory-search').fill('精钢');
     assert.ok((await win.locator('#save-inventory-results').innerText()).includes('× 3'));
     await win.waitForTimeout(250);
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '08-save-recap.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '08-save-recap.png') });
     await win.locator('[data-action="close-overlay"]').click();
     await openMainPage(win, 'settings');
     await win.locator('[data-action="help"]').click();
@@ -2216,13 +2217,13 @@ async function companionHomeInventorySync(page) {
     assert.ok(helpCopy.includes('流程任务'));
     assert.ok(helpCopy.includes('恢复完整备份前必须退出游戏'));
     await win.locator('[data-action="close-overlay"]').click();
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '04-settings.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '04-settings.png') });
     await win.locator('[data-action="compact"]').first().click();
     await win.waitForTimeout(500);
     const windows = app.windows();
     assert.equal(windows.length, 2);
     await windows[1].waitForSelector('.compact-shell');
-    await captureNative(windows[1], { animations: 'disabled', path: path.join(results, '05-compact.png') });
+    await captureNative(windows[1], { animations: 'disabled', path: resolveContainedPath(base, results, '05-compact.png') });
     const quick = windows[1];
     quick.on('pageerror', (e) => errors.push(e.message));
     await quick.locator('[data-action="search"]').click();
@@ -2230,7 +2231,7 @@ async function companionHomeInventorySync(page) {
     await quick.locator('.search-result').first().click();
     await quick.locator('.drawer').waitFor();
     assert.ok((await quick.locator('.drawer h1').innerText()).includes('司马铃'));
-    await captureNative(quick, { animations: 'disabled', path: path.join(results, '05-compact-search.png') });
+    await captureNative(quick, { animations: 'disabled', path: resolveContainedPath(base, results, '05-compact-search.png') });
     await quick.keyboard.press('Escape');
     assert.equal(await quick.locator('.drawer').count(), 0);
     await quick.locator('.companion-tabs [data-action="navigate"][data-id="saves"]').click();
@@ -2242,7 +2243,7 @@ async function companionHomeInventorySync(page) {
     await quick.locator('.timeline-card').first().waitFor();
     await captureNative(quick, {
       animations: 'disabled',
-      path: path.join(results, '05-compact-history.png'),
+      path: resolveContainedPath(base, results, '05-compact-history.png'),
     });
     await quick.locator('[data-action="navigate"][data-id="home"]').click();
     const automaticTasks = await quick.evaluate(
@@ -2276,7 +2277,7 @@ async function companionHomeInventorySync(page) {
       ),
       false,
     );
-    await captureNative(quick, { animations: 'disabled', path: path.join(results, '05-passive-hints.png') });
+    await captureNative(quick, { animations: 'disabled', path: resolveContainedPath(base, results, '05-passive-hints.png') });
     await app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('compact=1'));
       w.setMinimumSize(360, 360);
@@ -2443,7 +2444,7 @@ async function companionHomeInventorySync(page) {
     assert(Math.abs(edgeState.bounds.height - 88) <= 1);
     assert.equal(edgeState.focusable, false);
     assert.equal(edgeState.resizable, false);
-    await captureNative(restoredCompanion, { path: path.join(results, '05-companion-edge.png') });
+    await captureNative(restoredCompanion, { path: resolveContainedPath(base, results, '05-companion-edge.png') });
     await restoredCompanion.locator('[data-action="companion-untuck"]').click();
     await restoredCompanion.locator('.compact-shell').waitFor();
     const untuckedBounds = await app.evaluate(({ BrowserWindow }) =>
@@ -2582,7 +2583,7 @@ async function companionHomeInventorySync(page) {
     await win.keyboard.press('Escape');
     // Compact-width and minimum-window layout checks.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
-    await captureNative(win, { animations: 'disabled', path: path.join(results, '06-small-window.png') });
+    await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '06-small-window.png') });
     const overflow = await win.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     assert.equal(overflow, false);
     await openMainPage(win, 'home');
@@ -2700,7 +2701,7 @@ async function companionHomeInventorySync(page) {
     assert.equal(await win.locator('.start-panel .btn.primary').getAttribute('data-id'), 'saves');
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'smoke-report.json'),
+      resolveContainedPath(base, results, 'smoke-report.json'),
       JSON.stringify(
         {
           passed: true,

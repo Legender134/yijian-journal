@@ -1,13 +1,9 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path');
 const index = require('../src/core/game-data.cjs').encyclopedia();
-const modulePromise = import(
-  'data:text/javascript;base64,' +
-    fs.readFileSync(path.join(__dirname, '../src/renderer/place-picker.js')).toString('base64')
-);
+const modulePromise = loadRenderer('place-picker.js');
 test('personal location choices exclude ambiguous legacy IDs and distinguish same-name scenes', async () => {
   const { placeChoices, placeChoiceLabel } = await modulePromise;
   const first = placeChoices(index),

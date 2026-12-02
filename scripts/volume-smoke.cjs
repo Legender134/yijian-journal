@@ -5,8 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const base = path.resolve(__dirname, '..');
-const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const {
+  resolveRepoRoot,
+  resolveContainedPath,
+  resolveElectronDist,
+  createSmokeRun,
+} = require('./smoke-paths.cjs');
+const base = resolveRepoRoot(__dirname);
 const { Store } = require('../src/core/store.cjs');
 const { Saves } = require('../src/core/saves.cjs');
 const { Timeline } = require('../src/core/timeline.cjs');
@@ -16,9 +21,11 @@ const codec = require('../src/core/protection-collection.cjs');
 const migration = require('../src/core/migration.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const catalog = require('../src/data/catalog.cjs');
-const data = path.join(base, '.test-data', 'volume-ui-' + Date.now() + '-' + crypto.randomUUID());
+const electronDist = process.env.YIJIAN_EXECUTABLE ? null : resolveElectronDist(base, 'electron.exe');
+const data = createSmokeRun(base, [], 'volume-ui-');
+const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const reportFile = path.join(data, 'report.json');
-const resultFile = path.join(base, 'test-results', 'volume-flows-ui-result.json');
+const resultFile = resolveContainedPath(base, 'test-results', 'volume-flows-ui-result.json');
 const startedAt = new Date().toISOString();
 const checks = [],
   errors = [],
@@ -73,22 +80,7 @@ function nativeElectron() {
     assert(fs.existsSync(process.env.YIJIAN_EXECUTABLE), 'YIJIAN_EXECUTABLE does not exist');
     return process.env.YIJIAN_EXECUTABLE;
   }
-  if (!process.env.ELECTRON_OVERRIDE_DIST_PATH) {
-    // Prototype dependency folders can contain Linux dist files. Use the owning Windows runtime.
-    for (let directory = base; ; directory = path.dirname(directory)) {
-      const dist = path.join(directory, 'node_modules', 'electron', 'dist');
-      if (fs.existsSync(path.join(dist, 'electron.exe'))) {
-        process.env.ELECTRON_OVERRIDE_DIST_PATH = dist;
-        break;
-      }
-      if (path.dirname(directory) === directory) throw Error('No Windows Electron runtime found');
-    }
-  }
-  assert(
-    fs.existsSync(path.join(process.env.ELECTRON_OVERRIDE_DIST_PATH, 'electron.exe')),
-    'Windows Electron override is unavailable',
-  );
-  return require('electron');
+  return resolveContainedPath(electronDist, 'electron.exe');
 }
 async function launch(machine, volumeComponents) {
   assert.equal(active, undefined, 'close the preceding test process first');
@@ -769,7 +761,7 @@ function report(status, error) {
     finishedAt: new Date().toISOString(),
     error: error?.stack,
     mode: process.env.YIJIAN_EXECUTABLE ? 'packaged' : 'source',
-    electronOverride: process.env.ELECTRON_OVERRIDE_DIST_PATH || null,
+    electronOverride: electronDist,
     localOnly: [
       {
         path: path.relative(base, data),
@@ -779,12 +771,11 @@ function report(status, error) {
       { path: path.relative(base, resultFile), classification: 'keep', reason: 'Private regression report.' },
     ],
   };
-  fs.writeFileSync(reportFile, JSON.stringify(value, null, 2));
-  fs.writeFileSync(resultFile, JSON.stringify(value, null, 2));
+  fs.writeFileSync(resolveContainedPath(base, reportFile), JSON.stringify(value, null, 2));
+  fs.writeFileSync(resolveContainedPath(base, resultFile), JSON.stringify(value, null, 2));
   return value;
 }
 (async () => {
-  fs.mkdirSync(data, { recursive: true });
   fs.mkdirSync(path.dirname(resultFile), { recursive: true });
   let failure;
   try {

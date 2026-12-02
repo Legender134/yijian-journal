@@ -242,8 +242,9 @@ test('bounded drafts reject overflow and injected paths/capabilities without evi
   assert.throws(() => validateDrafts([{ ...drafts[0], nativeLoadToken: 'forged' }], context()));
 });
 
-test('Store restart, previous copy, atomic failed save and migration retain incomplete drafts', async () => {
+test('Store restart, previous copy, atomic failed save and migration retain incomplete drafts', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-journal-drafts-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new Store(dir, catalog);
   const p = store.get().profiles[0];
   store.mutate({ ...put(), profileId: p.id });
@@ -278,10 +279,11 @@ test('Store restart, previous copy, atomic failed save and migration retain inco
   assert.ok(fs.readdirSync(dir).some((file) => file.endsWith('.tmp')));
 });
 
-test('new draft fields remain optional for prior journal schema', async () => {
+test('new draft fields remain optional for prior journal schema', async (t) => {
   const state = defaults();
   assert.equal(state.profiles[0].journalDrafts, undefined);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-journal-drafts-legacy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'journal.json'), JSON.stringify(state));
   const file = path.join(dir, 'legacy.yijian-protection');
   await migration.exportProtection({ dataRoot: dir, file });

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict'),
@@ -7,11 +8,11 @@ const { _electron } = require('playwright'),
   { Store } = require('../src/core/store.cjs'),
   { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.resolve(__dirname, '..'),
-  out = path.join(base, '.test-data', 'saved-quest-orphan-' + Date.now()),
+  out = resolveContainedPath(base, '.test-data', 'saved-quest-orphan-' + Date.now()),
   userdata = path.join(out, 'userdata'),
   saves = path.join(out, 'synthetic-SaveGames'),
   temp = path.join(out, 'temp');
-for (const dir of [userdata, saves, temp, path.join(base, 'test-results')])
+for (const dir of [userdata, saves, temp, resolveContainedPath(base, 'test-results')])
   fs.mkdirSync(dir, { recursive: true });
 process.env.TEMP = process.env.TMP = temp;
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex'),
@@ -109,7 +110,7 @@ async function openRecordedQuest(id, slot) {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results/saved-quest-orphan-result.json'),
+      resolveContainedPath(base, 'test-results/saved-quest-orphan-result.json'),
       JSON.stringify({ ...report, evidence: out }, null, 2),
     );
   }

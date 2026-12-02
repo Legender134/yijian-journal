@@ -1,4 +1,5 @@
 'use strict';
+const { createSmokeRun } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -7,7 +8,7 @@ const { Store } = require('../src/core/store.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const base = path.resolve(__dirname, '..'),
-  out = path.join(base, '.test-data', 'backup-availability-ui-' + Date.now());
+  out = createSmokeRun(base, [], 'backup-availability-ui-');
 const data = path.join(out, 'userdata'),
   source = path.join(out, 'synthetic-SaveGames'),
   root = path.join(data, 'save-backups');

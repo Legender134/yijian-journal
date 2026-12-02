@@ -4,7 +4,6 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
-const asar = createRequire(require.resolve('@electron/packager'))('@electron/asar');
 const base = path.resolve(__dirname, '..');
 const metadata = require('../package.json');
 const hash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -56,6 +55,7 @@ function auditNative(read) {
 }
 function audit(folder, { writeManifest = true } = {}) {
   if (!folder) throw Error('A packaged application folder is required');
+  const asar = createRequire(require.resolve('@electron/packager'))('@electron/asar');
   const archive = path.join(path.resolve(folder), 'resources', 'app.asar');
   const files = asar.listPackage(archive).map((name) => name.replace(/\\/g, '/').replace(/^\//, ''));
   const packagedFiles = {};

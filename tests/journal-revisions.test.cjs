@@ -22,6 +22,7 @@ const catalog = require('../src/data/catalog.cjs');
 const T0 = '2026-10-09T00:00:00.000Z',
   T1 = '2026-10-09T00:01:00.000Z';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-record-versions-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const current = (store) => store.get().profiles.find((p) => p.id === store.get().activeProfileId);
 const manual = (extra = {}) => ({
   type: 'journal-entry-put',
@@ -558,5 +559,3 @@ test('unchanged direct and draft saves advance concurrency timestamps without ve
     assert.ok(Date.parse(p.journalEntries[0].updatedAt) > Date.parse(original.updatedAt));
   }
 });
-
-test.after(() => console.log('Retained synthetic record-version fixtures: ' + root));

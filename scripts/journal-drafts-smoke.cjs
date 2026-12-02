@@ -1,14 +1,15 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
 const { _electron } = require('playwright');
 const base = path.resolve(__dirname, '..');
-const data = path.join(base, '.test-data', 'journal-drafts-ui-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'journal-drafts-ui-' + Date.now());
 const userData = path.join(data, 'userdata');
 fs.mkdirSync(userData, { recursive: true });
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 let app, page;
 const checks = [],
   errors = [];
@@ -257,7 +258,7 @@ async function quit() {
     const report = { status: errors.length ? 'FAIL' : 'PASS', checks, errors, data };
     fs.writeFileSync(path.join(data, 'report.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results', 'journal-drafts-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'journal-drafts-ui-result.json'),
       JSON.stringify(report, null, 2),
     );
     console.log(JSON.stringify(report));

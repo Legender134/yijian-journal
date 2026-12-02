@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Real assistant windows; isolated synthetic saves and journal only.
 const fs = require('node:fs'),
@@ -20,10 +21,10 @@ const expectedExecutable = path.join(
 const override = process.env.YIJIAN_EXECUTABLE;
 if (override && path.resolve(override).toLowerCase() !== expectedExecutable.toLowerCase())
   throw Error('只接受本候选的实际 EXE');
-const data = path.join(base, '.test-data', 'usability-continuity-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'usability-continuity-' + Date.now());
 const userData = path.join(data, 'userdata'),
   saves = path.join(data, 'synthetic-SaveGames'),
-  results = path.join(base, 'test-results');
+  results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(saves, { recursive: true });
 fs.mkdirSync(results, { recursive: true });
 const saveFile = path.join(saves, '1.sav');
@@ -119,7 +120,7 @@ async function searchHelp(target, size) {
   const close = await target.locator('.search-input [data-action="close-overlay"]').boundingBox();
   assert(close && close.y >= 0 && close.y + close.height <= size.height);
   await target.screenshot({
-    path: path.join(results, 'usability-search-help-' + size.width + '.png'),
+    path: resolveContainedPath(base, results, 'usability-search-help-' + size.width + '.png'),
     timeout: 15000,
   });
   await target.keyboard.press('Escape');
@@ -282,7 +283,7 @@ async function searchHelp(target, size) {
     }
     await page.locator('[data-action="journal-reference-add"][data-id="place:place-63"]').click();
     assert.match(await page.locator('#journal-selected-references').innerText(), /梧桐村 · 场景 3/);
-    await page.screenshot({ path: path.join(results, 'usability-distinct-scenes.png'), timeout: 15000 });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'usability-distinct-scenes.png'), timeout: 15000 });
     await page.locator('[data-action="journal-entry-save"]').click();
     const afterScene = await waitState((row) =>
       row.journalEntries.some((entry) => entry.title === '梧桐村指定场景的约定'),
@@ -405,7 +406,7 @@ async function searchHelp(target, size) {
     checks.push('关闭并冷启动实际助手后20个指定收藏及管理入口完整保留');
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'usability-continuity-result.json'),
+      resolveContainedPath(base, results, 'usability-continuity-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -422,12 +423,12 @@ async function searchHelp(target, size) {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'usability-continuity-result.json'),
+      resolveContainedPath(base, results, 'usability-continuity-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(results, 'usability-continuity-failure.png'), timeout: 15000 })
+        .screenshot({ path: resolveContainedPath(base, results, 'usability-continuity-failure.png'), timeout: 15000 })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;
