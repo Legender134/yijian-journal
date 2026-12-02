@@ -125,6 +125,7 @@ const pendingIntentDrafts = new Map(),
 const itineraryIntentEditors = new Map();
 let activeIntentEditor = null,
   intentDraftQueue = Promise.resolve(),
+  writingIntentDraftId = null,
   intentDraftTimer;
 let intentDraftConfirmation = null;
 let readingScaleQueue = Promise.resolve();
@@ -172,7 +173,7 @@ function intentEditor(kind, targetId, context = {}, row = null, scope = overlay)
     profileId: profile().id,
     expectedTarget: structuredClone(intentTarget(profile(), kind, targetId, context)),
     scope,
-    initial: JSON.stringify(readIntentValues(kind, scope)),
+    initial: row?.pending ? null : JSON.stringify(readIntentValues(kind, scope)),
     persisted: !!row && !row.pending,
   };
   intentDraftVersions.set(value.id, row?.revision || row?.expectedRevision || 0);
@@ -231,12 +232,18 @@ function captureIntentEditor(editor, force = false) {
   if (!editor || !editor.scope?.isConnected || editor.submitting || editor.committed) return;
   const values = readIntentValues(editor.kind, editor.scope),
     signature = JSON.stringify(values);
-  if (!force && !editor.persisted && signature === editor.initial) return;
+  if (signature === pendingIntentDrafts.get(editor.id)?.signature) return;
   if (
-    signature === intentDraftSaved.get(editor.id) ||
-    signature === pendingIntentDrafts.get(editor.id)?.signature
-  )
+    writingIntentDraftId !== editor.id &&
+    (signature === intentDraftSaved.get(editor.id) ||
+      (!force && !editor.persisted && signature === editor.initial))
+  ) {
+    if (pendingIntentDrafts.delete(editor.id) && editor === activeIntentEditor) {
+      const status = overlay.querySelector('#intent-draft-status');
+      if (status) status.textContent = '已撤销本次编辑。';
+    }
     return;
+  }
   pendingIntentDrafts.set(editor.id, {
     type: 'intent-draft-put',
     id: editor.id,
@@ -283,7 +290,17 @@ function flushIntentDrafts(onlyId = null) {
             const { signature, capturedAt, expectedTarget, ...command } = captured;
             command.expectedRevision = intentDraftVersions.get(id) || 0;
             if (!command.expectedRevision) command.expectedTarget = expectedTarget;
-            const next = await mutation(command);
+            let next;
+            try {
+              next = await mutation(command, () => {
+                if (pendingIntentDrafts.get(id) !== captured) return false;
+                writingIntentDraftId = id;
+                return true;
+              });
+            } finally {
+              writingIntentDraftId = null;
+            }
+            if (!next) continue;
             const saved = next.profiles
               .find((row) => row.id === command.profileId)
               ?.intentDrafts?.find((row) => row.id === id);
@@ -337,6 +354,7 @@ async function commitIntentEditor(editor) {
 }
 let journalDraftQueue = Promise.resolve();
 let journalDraftTimer;
+let writingJournalDraftId = null;
 const journalDraftVersions = new Map();
 const journalDraftSaved = new Map();
 function captureJournalDraft(force = false) {
@@ -344,12 +362,18 @@ function captureJournalDraft(force = false) {
   if (!form || form.dataset.committed === 'true' || form.dataset.submitting === 'true') return;
   const value = eventJournalViews.readDraft(form);
   const signature = JSON.stringify(value);
-  if (!force && signature === form.dataset.initial && !form.dataset.draftPersisted) return;
+  if (signature === pendingJournalDrafts.get(value.id)?.signature) return;
   if (
-    signature === journalDraftSaved.get(value.id) ||
-    signature === pendingJournalDrafts.get(value.id)?.signature
-  )
+    writingJournalDraftId !== value.id &&
+    (signature === journalDraftSaved.get(value.id) ||
+      (!force && !form.dataset.draftPersisted && signature === form.dataset.initial))
+  ) {
+    if (pendingJournalDrafts.delete(value.id)) {
+      const status = document.querySelector('#journal-draft-status');
+      if (status) status.textContent = '已撤销本次编辑。';
+    }
     return;
+  }
   pendingJournalDrafts.set(value.id, { ...value, signature });
   const status = document.querySelector('#journal-draft-status');
   if (status) status.textContent = '正在暂存到本机…';
@@ -369,7 +393,17 @@ function flushJournalDrafts() {
         const value = pendingJournalDrafts.get(id);
         const { signature, ...intent } = value;
         const revision = journalDraftVersions.get(id) ?? intent.revision;
-        const next = await mutation({ ...intent, revision });
+        let next;
+        try {
+          next = await mutation({ ...intent, revision }, () => {
+            if (pendingJournalDrafts.get(id) !== value) return false;
+            writingJournalDraftId = id;
+            return true;
+          });
+        } finally {
+          writingJournalDraftId = null;
+        }
+        if (!next) continue;
         const saved = next.profiles
           .find((p) => p.id === intent.profileId)
           ?.journalDrafts?.find((d) => d.id === id);
@@ -420,7 +454,7 @@ function openJournalEditor(entry = null, draft = null) {
   );
   const form = document.querySelector('#journal-entry-form');
   if (form) {
-    form.dataset.initial = JSON.stringify(eventJournalViews.readDraft(form));
+    if (!draft?.pending) form.dataset.initial = JSON.stringify(eventJournalViews.readDraft(form));
     if (draft && !draft.pending) journalDraftSaved.set(draft.id, form.dataset.initial);
     journalDraftVersions.set(form.dataset.draftId, Number(form.dataset.draftRevision));
   }
@@ -503,7 +537,7 @@ async function prepareQuit() {
           : pendingNodeDrafts.size
             ? '仍有节点草稿未保存'
             : '仍有笔记未保存',
-      esc(error.message),
+      error.message,
       '<p>请先保留并处理未保存的编辑。已有磁盘草稿会保留；只有明确放弃后才会退出。</p>',
       pendingNodeDrafts.size || pendingJournalDrafts.size || pendingIntentDrafts.size
         ? `${pendingIntentDrafts.size ? act('intent-drafts', '保留并查看安排草稿', 'btn primary') : ''}${pendingJournalDrafts.size ? act('journal-drafts', '保留并查看记录草稿', 'btn primary') : ''}${pendingNodeDrafts.size ? act('node-pending-review', '查看未保存的节点输入', 'btn primary', pendingNodeDrafts.keys().next().value) : ''}<button class="btn danger" data-action="window-quit-discard"${quitIntent ? ' disabled' : ''}>放弃未保存的编辑并退出</button>`
@@ -2133,7 +2167,7 @@ function craftBudgetLedger(summary) {
         i,
       ) => `<details class="detail-block"><summary>${i + 1}. ${esc(plan.name)}</summary>${plan.materials.map((m) => `<div class="world-rule"><span>${materialLabel(m)}</span><span>直接需 ${m.count} · ${m.missing === null ? '库存待核对' : '已分配 ' + m.allocation.reduce((sum, a) => sum + a.count, 0) + ' · 还缺 ' + m.missing}</span></div>`).join('')}
     ${plan.processing ? `<h3>加工另占用的真实库存</h3>${plan.processingAllocation.map((a) => `<div class="world-rule"><span>${act('database-detail', esc(gameViews.byId(gameIndex, 'item-' + a.id)?.name || a.id), 'text-btn', 'item-' + a.id)}</span><span>${a.count} 件</span></div>`).join('') || '<p class="small muted">没有另外分配加工原料</p>'}<p class="small">原料还缺 ${plan.processing.rawMissingTotal ?? '待核对'} 件 · 先加工 ${plan.processing.workRemaining.processing} 次 · 再制作 ${plan.processing.workRemaining.final} 次</p><p class="save-note">预计产物尚须完成制作，不算当前库存，不会供其他计划或赠礼使用。</p>` : ''}
-    ${plan.id === '@draft' ? act('craft-draft-reserve', '释放编辑清单用量', 'text-btn', '', 'shield') : plan.id === '@recipe-goals' ? act('nav', '管理制作目标', 'text-btn', 'goals', 'target') : act('craft-plan-reserve', '释放这份计划用量', 'text-btn', plan.id, 'shield')}</details>`,
+    ${plan.id === '@draft' ? act('craft-draft-reserve', '释放编辑清单用量', 'text-btn', '', 'shield') : plan.id === '@recipe-goals' ? act('navigate', '管理制作目标', 'text-btn', 'goals', 'target') : act('craft-plan-reserve', '释放这份计划用量', 'text-btn', plan.id, 'shield')}</details>`,
     )
     .join('')}</section>`;
 }
@@ -2741,9 +2775,10 @@ function toast(text, error = false, recoveryAction = '') {
   while (container.children.length > 2) container.firstElementChild.remove();
   setTimeout(() => div.remove(), error || recoveryAction ? 7000 : 3300);
 }
-function mutation(command) {
+function mutation(command, beforeSend) {
   const profileId = profile().id;
   const task = mutationQueue.then(async () => {
+    if (beforeSend && !beforeSend()) return null;
     const previousIntents = planningIntentSignature();
     const previousBasket = JSON.stringify(profile().craftList || []);
     const next = await call('mutate', { ...command, profileId: command.profileId || profileId });
@@ -2774,6 +2809,28 @@ function mutation(command) {
   mutationQueue = task.catch(() => {});
   return task;
 }
+function captureNote(field) {
+  if (!field) return;
+  const id = field.dataset.profileId;
+  const owner = state.profiles.find((row) => row.id === id);
+  if (!owner) return;
+  const previous = drafts.get(id) ?? owner.notes;
+  const value = field.value;
+  if (previous === value) return;
+  const cleared = previous.trim() && !value.trim();
+  if (cleared)
+    pendingNoteClears.set(id, [
+      ...(pendingNoteClears.get(id) || []).filter((row) => row.body !== previous),
+      { body: previous },
+    ].slice(-20));
+  noteVersions.set(id, (noteVersions.get(id) || 0) + 1);
+  drafts.set(id, value);
+  const status = document.querySelector('#note-status');
+  if (status) status.textContent = '正在保存…';
+  clearTimeout(noteTimer);
+  if (cleared) saveNote(id).catch(() => {});
+  else noteTimer = setTimeout(() => saveNote(id).catch(() => {}), 700);
+}
 function saveNote(id = profile().id) {
   clearTimeout(noteTimer);
   if (noteSaves.has(id)) return noteSaves.get(id);
@@ -2784,13 +2841,22 @@ function saveNote(id = profile().id) {
         const value = drafts.get(id);
         const version = noteVersions.get(id);
         const cleared = pendingNoteClears.get(id) || [];
+        let skipped = false;
         try {
-          await mutation({
-            type: 'note',
-            value,
-            clearedValues: cleared.map((row) => row.body),
-            profileId: id,
-          });
+          await mutation(
+            {
+              type: 'note',
+              value,
+              clearedValues: cleared.map((row) => row.body),
+              profileId: id,
+            },
+            () => {
+              const current = noteVersions.get(id) === version && drafts.get(id) === value;
+              if (!current) skipped = true;
+              return current;
+            },
+          );
+          if (skipped) continue;
         } catch (e) {
           const el = profile().id === id && document.querySelector('#note-status');
           if (el) el.textContent = '保存失败，内容仍在编辑区；清空前的文字会在重试时保留';
@@ -4168,7 +4234,7 @@ function showDetail(id, keep = false, handoffRevealed) {
 }
 function modal(title, description, body, footer, retainDrawer = false, closeLabel = '取消') {
   showOverlay(
-    `<section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${title}</h2>${iconButton('close-overlay', 'close', '关闭')}</div>${description ? `<p>${description}</p>` : ''}${body}<div class="modal-footer">${act('close-overlay', esc(closeLabel), 'btn')}${footer}</div></section>`,
+    `<section class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="row between"><h2>${esc(title)}</h2>${iconButton('close-overlay', 'close', '关闭')}</div>${description ? `<p>${esc(description)}</p>` : ''}${body}<div class="modal-footer">${act('close-overlay', esc(closeLabel), 'btn')}${footer}</div></section>`,
     false,
     false,
     null,
@@ -6650,7 +6716,7 @@ async function handle(action, id, target, navigationFocused = false) {
         .join('');
       modal(
         '整份计划都已制作完成？',
-        `将「${esc(plan.name)}」记为个人制作完成`,
+        `将「${plan.name}」记为个人制作完成`,
         `<div class="journey-intent-body"><p class="save-note">确认后释放这整份计划的用料，关联行程会推进。配方、原预留偏好及独立勾选的目标会保留，可以重新打开。不会修改游戏库存，也不会把预计产物算成持有量。</p>${list}</div>`,
         act('craft-plan-complete-confirm', '整份已制作，释放用料', 'btn primary', plan.id, 'check'),
       );
@@ -8244,9 +8310,14 @@ async function handle(action, id, target, navigationFocused = false) {
       await call('window', 'maximize');
       break;
     case 'window-close':
+      captureNote(document.querySelector('#note'));
+      captureNodeDraft();
       captureJournalDraft();
+      captureIntentDrafts();
+      await flushNodeDrafts();
       await flushJournalDrafts();
-      await saveNote();
+      await flushIntentDrafts();
+      for (const id of [...drafts.keys()]) await saveNote(id);
       await call('window', 'close');
       break;
   }
@@ -8485,29 +8556,7 @@ document.addEventListener('input', (event) => {
     }
     return;
   }
-  if (event.target.id === 'note') {
-    const id = event.target.dataset.profileId;
-    const owner = state.profiles.find((row) => row.id === id);
-    if (!owner) return;
-    const previous = drafts.get(id) ?? owner.notes;
-    const value = event.target.value;
-    const cleared = previous.trim() && !value.trim();
-    if (cleared)
-      pendingNoteClears.set(
-        id,
-        [
-          ...(pendingNoteClears.get(id) || []).filter((row) => row.body !== previous),
-          { body: previous },
-        ].slice(-20),
-      );
-    noteVersions.set(id, (noteVersions.get(id) || 0) + 1);
-    drafts.set(id, value);
-    const status = document.querySelector('#note-status');
-    if (status) status.textContent = '正在保存…';
-    clearTimeout(noteTimer);
-    if (cleared) saveNote(id).catch(() => {});
-    else noteTimer = setTimeout(() => saveNote(id).catch(() => {}), 700);
-  }
+  if (event.target.id === 'note') captureNote(event.target);
   if (event.target.id === 'list-search' && !event.isComposing && !composing) {
     query = event.target.value;
     databasePage = 0;
@@ -8852,6 +8901,7 @@ document.addEventListener('keyup', (event) => {
   }
 });
 window.addEventListener('beforeunload', (event) => {
+  captureNodeDraft();
   captureJournalDraft();
   captureIntentDrafts();
   if (drafts.size || pendingNodeDrafts.size || pendingJournalDrafts.size || pendingIntentDrafts.size) {
@@ -8998,11 +9048,15 @@ try {
       return;
     }
     if (action === 'hide') {
-      captureJournalDraft();
-      captureIntentDrafts();
       try {
+        captureNote(document.querySelector('#note'));
+        captureNodeDraft();
+        captureJournalDraft();
+        captureIntentDrafts();
+        await flushNodeDrafts();
         await flushJournalDrafts();
         await flushIntentDrafts();
+        for (const id of [...drafts.keys()]) await saveNote(id);
         closeOverlay();
       } catch (error) {
         await call('window', 'main');

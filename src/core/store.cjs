@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { readPlain } = require('./read-plain.cjs');
 const MAX_JOURNAL_BYTES = 32 * 1024 * 1024;
 const { validateCraftList } = require('./material-plan.cjs');
 const { validateCraftPlans } = require('./craft-plans.cjs');
@@ -256,17 +257,44 @@ function validateState(s, ids) {
     throw new Error('全部周目的手札记录已超过 32 MB，请先导出并精简记录后重试');
   return s;
 }
-function atomicWrite(file, value, preservePrevious = false) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${crypto.randomUUID()}.tmp`;
-  const fd = fs.openSync(temp, 'wx');
+function assertPlainAncestors(dir) {
+  const resolved = path.resolve(dir),
+    parsed = path.parse(resolved);
+  let ancestor = parsed.root;
+  for (const part of resolved.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    ancestor = path.join(ancestor, part);
+    let stat;
+    try {
+      stat = fs.lstatSync(ancestor);
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink())
+      throw Error('手札目录不能使用链接或外部重定向，原件已保留');
+  }
+}
+function plainStateFile(file) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && (!stat.isFile() || stat.isSymbolicLink()))
+    throw Error('手札数据不能使用链接文件或目录，原件已保留');
+  return stat;
+}
+function writeExclusive(file, bytes) {
+  const fd = fs.openSync(file, 'wx');
   try {
-    fs.writeFileSync(fd, JSON.stringify(value, null, 2), 'utf8');
+    fs.writeFileSync(fd, bytes);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);
   }
-  if (!preservePrevious && fs.existsSync(file)) fs.copyFileSync(file, `${file}.previous`);
+}
+function stageBytes(file, bytes) {
+  const temp = `${file}.${crypto.randomUUID()}.tmp`;
+  writeExclusive(temp, bytes);
+  return temp;
+}
+function publishTemp(temp, file) {
   // Windows handles can briefly deny replacement. Retry the same atomic move,
   // keeping both the old file and its previous copy intact until it succeeds.
   for (let attempt = 0; ; attempt++) {
@@ -279,6 +307,17 @@ function atomicWrite(file, value, preservePrevious = false) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
     }
   }
+}
+function atomicWrite(file, value, preservePrevious = false) {
+  assertPlainAncestors(path.dirname(file));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const current = plainStateFile(file);
+  const previous = file + '.previous';
+  plainStateFile(previous);
+  const temp = stageBytes(file, JSON.stringify(value, null, 2));
+  if (current && !preservePrevious)
+    publishTemp(stageBytes(previous, readPlain(file, MAX_JOURNAL_BYTES)), previous);
+  publishTemp(temp, file);
 }
 class JournalRecoveryRequired extends Error {
   constructor(dir) {
@@ -294,39 +333,25 @@ class Store {
     this.ids = new Set(catalog.entries.map((e) => e.id));
     this.catalog = catalog;
     this.warning = '';
-    const resolved = path.resolve(dir),
-      parsed = path.parse(resolved);
-    let ancestor = parsed.root;
-    for (const part of resolved.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
-      ancestor = path.join(ancestor, part);
-      let stat;
-      try {
-        stat = fs.lstatSync(ancestor);
-      } catch (error) {
-        if (error.code === 'ENOENT') continue;
-        throw error;
-      }
-      if (!stat.isDirectory() || stat.isSymbolicLink())
-        throw Error('手札目录不能使用链接或外部重定向，原件已保留');
-    }
+    this.revision = 0;
+    assertPlainAncestors(dir);
     fs.mkdirSync(dir, { recursive: true });
     // Recovery must never follow a linked journal into an external write.
-    for (const file of [this.file, `${this.file}.previous`]) {
-      let stat;
+    const previous = this.file + '.previous';
+    const primaryStat = plainStateFile(this.file);
+    const previousStat = plainStateFile(previous);
+    let needsWrite = true;
+    let primaryBytes;
+    if (primaryStat || previousStat) {
       try {
-        stat = fs.lstatSync(file);
-      } catch (error) {
-        if (error.code === 'ENOENT') continue;
-        throw error;
-      }
-      if (!stat.isFile() || stat.isSymbolicLink()) throw Error('手札数据不能使用链接文件或目录，原件已保留');
-    }
-    if (fs.existsSync(this.file) || fs.existsSync(`${this.file}.previous`)) {
-      try {
-        this.state = validateState(JSON.parse(fs.readFileSync(this.file, 'utf8')), this.ids);
+        primaryBytes = readPlain(this.file, MAX_JOURNAL_BYTES);
+        const loaded = JSON.parse(primaryBytes.toString('utf8'));
+        const original = JSON.stringify(loaded);
+        this.state = validateState(loaded, this.ids);
+        needsWrite = JSON.stringify(this.state) !== original;
       } catch {
         try {
-          this.state = validateState(JSON.parse(fs.readFileSync(`${this.file}.previous`, 'utf8')), this.ids);
+          this.state = validateState(JSON.parse(readPlain(previous, MAX_JOURNAL_BYTES)), this.ids);
           this.warning = '上次数据文件异常，已恢复上一份记录；异常原文件已保留。';
         } catch {
           // Startup recovery owns the explicit replacement. In particular, no
@@ -339,7 +364,36 @@ class Store {
         }
       }
     } else this.state = defaults();
-    atomicWrite(this.file, this.state, !!this.warning);
+    if (needsWrite) {
+      atomicWrite(this.file, this.state, !!this.warning);
+    } else {
+      if (previousStat) {
+        let validPrevious = false;
+        let bytes;
+        try {
+          bytes = readPlain(previous, MAX_JOURNAL_BYTES);
+          validateState(JSON.parse(bytes.toString('utf8')), this.ids);
+          validPrevious = true;
+        } catch (error) {
+          if (error.code !== 'ENOENT') {
+            const damaged = path.join(dir, `journal-previous-damaged-${Date.now()}-${crypto.randomUUID()}.json`);
+            if (bytes !== undefined) {
+              writeExclusive(damaged, bytes);
+            } else {
+              try {
+                fs.copyFileSync(previous, damaged, fs.constants.COPYFILE_EXCL);
+              } catch (copyError) {
+                if (copyError.code !== 'ENOENT') throw copyError;
+              }
+            }
+          }
+        }
+        if (validPrevious) return;
+      }
+      assertPlainAncestors(dir);
+      plainStateFile(previous);
+      publishTemp(stageBytes(previous, primaryBytes), previous);
+    }
   }
   get() {
     return clone(this.state);
@@ -349,6 +403,7 @@ class Store {
     next.updatedAt = now();
     atomicWrite(this.file, next);
     this.state = next;
+    this.revision += 1;
     return this.get();
   }
   mutate(command, trustedContext = {}) {
@@ -967,8 +1022,14 @@ class Store {
       profile.saveSlot = '';
       if (profile.referenceMode !== 'none') profile.referenceMode = 'latest';
     }
-    const backup = path.join(this.dir, `journal-before-import-${Date.now()}.json`);
-    fs.writeFileSync(backup, JSON.stringify(this.state, null, 2), { encoding: 'utf8', flag: 'wx' });
+    const backup = path.join(this.dir, `journal-before-import-${Date.now()}-${crypto.randomUUID()}.json`);
+    const fd = fs.openSync(backup, 'wx');
+    try {
+      fs.writeFileSync(fd, JSON.stringify(this.state, null, 2), 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     return this.commit(incoming);
   }
 }

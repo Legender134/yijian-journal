@@ -25,6 +25,7 @@ const {
   rollbackPending: rollbackBackupCare,
 } = require('./core/backup-care.cjs');
 const { ProtectionArchives } = require('./core/protection-archives.cjs');
+const { exportJournal } = require('./core/journal-export.cjs');
 const { journeyPlan } = require('./core/journey-plan.cjs');
 const { applyIntentDraftCommand } = require('./core/intent-drafts.cjs');
 const {
@@ -1905,6 +1906,9 @@ app.whenReady().then(async () => {
       protectionJob('正在核对历史手札', async () => {
         const history = await protectionArchives.history(id, store);
         if (!history.compatible) throw Error('历史手札与当前资料不兼容：' + history.compatibilityError);
+        const beforeRevision = store.revision;
+        const journalDigest = (journal) => crypto.createHash('sha256').update(JSON.stringify(journal)).digest('hex');
+        const previewDigest = journalDigest(history.journal);
         const answer = await dialog.showMessageBox(owner(event), {
           type: 'question',
           title: '使用这份历史手札',
@@ -1918,7 +1922,10 @@ app.whenReady().then(async () => {
         });
         if (answer.response !== 1) return { cancelled: true };
         const checked = await protectionArchives.history(id, store);
-        if (!checked.compatible) throw Error('历史手札已变化，请重新核对');
+        if (!checked.compatible || journalDigest(checked.journal) !== previewDigest)
+          throw Error('历史手札已变化，请重新核对');
+        if (store.revision !== beforeRevision)
+          throw Error('确认期间当前手札发生了新修改，已取消替换。请保存或关闭其他编辑后重新核对。');
         const state = store.importData(checked.journal);
         broadcast('state', state);
         return { state };
@@ -1971,10 +1978,837 @@ app.whenReady().then(async () => {
       });
       if (result.canceled) return { cancelled: true };
       const data = store.get();
+      return currentJourney(data.profiles.find((p) => p.id === data.activeProfileId));
+    });
+    handle('resource-priority-preview', (_event, profileId, order, referenceName) => {
+      const data = store.get(),
+        profile = data.profiles.find((p) => p.id === data.activeProfileId);
+      if (profileId !== profile.id) throw Error('周目已变化，请重新打开物资顺序');
+      const context = currentPriorityPlanning(profile, referenceName);
+      return resourcePriorityPreview(context.profile, context.reference, order);
+    });
+    handle('recipe-discovery', (_event, options) => {
+      const data = store.get(),
+        profile = data.profiles.find((p) => p.id === data.activeProfileId);
+      const { reference, error } = currentPlanningReference(profile);
+      const budget = resourceBudget(profile, reference, { error });
+      return recipeDiscovery(profile, reference, budget, options);
+    });
+    handle('companion-snapshot', () => readCompanion());
+    handle('companion-collapse', (event) => {
+      if (owner(event) !== companion.window) throw Error('只可收起随行面板');
+      releaseTimelinePreview(event.sender.id);
+      return companion.collapse();
+    });
+    handle('health', () => health());
+    handle('node-draft', (_event, id, value, expected, expectedDraft) => {
+      if (value !== null && expected !== undefined) timeline.checkNodeVersion(id, expected);
+      return activity.draft(id, value, expectedDraft);
+    });
+    handle('quit-ready', (event, value) => {
+      const accepted = quitHandoff.acknowledge(event.sender.id, value);
+      if (!value.ready && owner(event) === companion.window) companion.showEdits();
+      return accepted;
+    });
+    handle('ready', (event) => {
+      // Recreated windows may inherit Chromium's previous page zoom after navigation.
+      event.sender.setZoomFactor((store.get().settings.readingScale || 100) / 100);
+      rendererReady.add(event.sender.id);
+      if (owner(event) === companion.window) companion.rendererReady();
+      const action = pendingActions.get(event.sender.id);
+      pendingActions.delete(event.sender.id);
+      if (action) event.sender.send('journal:action', typeof action === 'string' ? { action } : action);
+      return true;
+    });
+    handle('shortcuts-configure', (_event, value) => {
+      if (quitRequested) throw Error('手札正在退出');
+      shortcuts.configure(value, (next) => store.setShortcuts(next));
+      broadcast('state', store.get());
+      return { state: store.get(), environment: overview() };
+    });
+    const quickStart = new QuickStart({
+      store,
+      saves,
+      timeline,
+      bridge,
+      quitting: () => quitRequested,
+      confirm: async () => false,
+    });
+    handle('start-assistance', async (event) => {
+      if (isTest) throw Error('测试环境不接入或启动实际游戏');
+      if (recoveredIsolation && !store.get().settings.savePath)
+        throw Error('手札刚从备份恢复，请先明确选择本机存档目录，再确认自动存档权限');
+      if (quickStart.running) throw Error('正在准备游戏助手，请等待完成');
+      quickStart.confirm = async () => {
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'question',
+          title: '开始游戏，自动留住进度',
+          message: '开始游戏时，自动留住进度？',
+          detail:
+            '将自动准备游戏组件，每 10 秒在游戏允许保存时留存进度；战斗、对话和菜单中暂停。以后打开手札即可沿用，无需再配置。\n\n自动保存使用 29 号手动槽。会先校验完整保护副本，并把该槽的原有进度独立收藏，再将它用于自动存档。请勿在游戏中手动覆盖 29 号槽。\n\n也可以先直接开始游戏，软件会记住你的选择；以后可在首页展开选项开启自动存档。',
+          buttons: ['取消', '直接开始游戏', '开启自动存档并开始游戏'],
+          defaultId: 2,
+          cancelId: 0,
+          noLink: true,
+        });
+        return answer.response === 1 ? 'launch-only' : answer.response === 2;
+      };
+      const result = await quickStart.start();
+      if (result.cancelled) return result;
+      if (!result.launchOnly) clearOperationFault();
+      broadcast('state', store.get());
+      await launchGame();
+      return { ...result, state: store.get(), environment: overview() };
+    });
+    handle('bridge-install', async (event) => {
+      if (isTest) throw Error('测试环境不安装游戏组件');
+      const answer = await dialog.showMessageBox(owner(event), {
+        type: 'question',
+        title: '接入现场提醒',
+        message: '安装或更新已校验的游戏接入组件？',
+        detail:
+          '安装后可只读显示关键选项建议。会新增游戏目录下的组件文件，原游戏程序和资源包保留。请先退出游戏。\n\n安装前会建立完整存档保护副本。现场提醒不占用 29 号槽、不自动保存；时间线存读档需要另行明确开启。',
+        buttons: ['取消', '保护存档并接入'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (answer.response !== 1) return { cancelled: true };
+      if (!bridge.canStop()) throw Error('请先退出游戏');
+      const backup = saves.capture(store.get().settings.savePath, '游戏接入前保护副本', 'safety');
+      saves.verify(backup.id);
+      const installed = bridge.install();
+      bridge.connect(store.get().settings.savePath);
+      return { installed, backupId: backup.id, environment: overview() };
+    });
+    handle('bridge-disable', async (event) => {
+      if (isTest) throw Error('测试环境不修改游戏组件');
+      const answer = await dialog.showMessageBox(owner(event), {
+        type: 'question',
+        title: '停用游戏接入',
+        message: '停用原生存读档组件？',
+        detail: '请先退出游戏。会停用本工具新增的加载文件，时间线历史和保护副本保留。',
+        buttons: ['取消', '停用组件'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (answer.response !== 1) return { cancelled: true };
+      bridge.disable();
+      return { environment: overview() };
+    });
+    handle('timeline-configure', async (event, value) => {
+      if (quitRequested) throw Error('手札正在退出');
+      if (
+        !value ||
+        typeof value.enabled !== 'boolean' ||
+        ![10, 20, 30, 60, 120, 300].includes(value.interval)
+      )
+        throw Error('时间线设置无效');
+      if (bridge.busy || bridge.loadQueued) throw Error('请等待当前存读档完成');
+      if (isTest && value.enabled) throw Error('测试环境不启用游戏自动保存');
+      const source = store.get().settings.savePath;
+      if (value.enabled && !timeline.data.enabled) {
+        const installed = bridge.installation();
+        if (!installed.installed) throw Error(installed.reason);
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'question',
+          title: '开启时间线自动保存',
+          message: `每 ${value.interval} 秒尝试保存当前游戏进度？`,
+          detail:
+            '游戏运行且处于可保存状态时，使用原生接口静默保存到 29 号手动槽。提供 11 个目标时间点，最多轮换 47 份自动候选；卡片标明实际时间和偏差，偏差超限时不可用。收藏和最近一次读档前保护另存。菜单、战斗、对话和过场会跳过。\n\n开启前会建立完整保护副本。请不要在游戏中手动覆盖 29 号槽。关闭主窗口后在托盘继续自动保存，选择“退出手札”后停止。',
+          buttons: ['取消', '保护存档并开启'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1) return { cancelled: true };
+        saves.capture(source, '开启时间线前保护副本', 'safety');
+      }
+      timeline.configure(source, value.enabled, value.interval);
+      if (!isTest) bridge.connect(source);
+      bridge.error = '';
+      bridge.nextSaveAt = 0;
+      if (value.enabled) clearOperationFault();
+      resultFeedback('info', value.enabled ? '已开启自动保存，连接后在可保存状态下运行' : '已关闭自动保存');
+      return { environment: overview() };
+    });
+    handle('timeline-save', async () => {
+      if (isTest) throw Error('测试环境不执行游戏保存');
+      if (!timeline.data.source) throw Error('请先连接存档目录');
+      try {
+        const record = await bridge.save();
+        clearOperationFault();
+        resultFeedback('success', '进度已保存并收藏 · ' + enrich({ map: record.map }).mapName, true);
+        return { record, environment: overview() };
+      } catch (e) {
+        resultFeedback('error', '手动保存未完成：' + e.message, true);
+        throw e;
+      }
+    });
+    handle('timeline-inspect', (event, id) => {
+      const result = timeline.inspect(id);
+      const release = timeline.pin(id);
+      releaseTimelinePreview(event.sender.id);
+      timelinePreviews.set(event.sender.id, release);
+      let compared;
+      try {
+        compared = timeline.comparison(id);
+      } catch (e) {
+        compared = { comparisonError: e.message };
+      }
+      return {
+        record: result.record,
+        metadata: result.metadata,
+        ...compared,
+        draft: activity.get().drafts[id],
+        readiness: health().timeline,
+      };
+    });
+    handle('timeline-update', (_event, id, value, expected, expectedDraft) => {
+      if (Object.hasOwn(value, 'label') || Object.hasOwn(value, 'note'))
+        activity.checkDraftVersion(id, expectedDraft);
+      const record = timeline.updateNode(id, value, expected);
+      if (Object.hasOwn(value, 'label') || Object.hasOwn(value, 'note')) {
+        try {
+          activity.draft(id, null, expectedDraft);
+        } catch (e) {
+          activity.warning = '节点已正式保存，但旧草稿暂未清除：' + e.message;
+        }
+      }
+      broadcast('event', { type: 'timeline', text: '' });
+      return { record, environment: overview() };
+    });
+    handle('timeline-release', (event) => ({ released: releaseTimelinePreview(event.sender.id) }));
+    handle('timeline-recover', () => {
+      if (isTest) throw Error('测试环境不核对实际游戏接入');
+      bridge.recover();
+      clearOperationFault();
+      return { environment: overview() };
+    });
+    handle('timeline-load', async (event, id) => {
+      if (isTest) throw Error('测试环境不执行游戏读档');
+      const release = timeline.pin(id);
+      try {
+        const checkpoint = timeline.inspect(id);
+        bridge.assertReady();
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'warning',
+          title: '读回历史进度',
+          message: `读回 ${new Date(checkpoint.record.at).toLocaleString('zh-CN')} 的进度？`,
+          detail: `场景：${checkpoint.metadata.mapName}。\n\n会先通过游戏接口保存当前进度，并建立经过校验的完整保护副本，再读入这个历史节点。你可以从“返回读档前进度”中读回刚才的进度。`,
+          buttons: ['取消', '保护当前进度并读档'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1) return { cancelled: true };
+        const result = await bridge.loadConfirmed(id, () => {
+          const backup = saves.capture(store.get().settings.savePath, '时间线读档前完整保护', 'safety');
+          saves.verify(backup.id);
+          return backup;
+        });
+        resultFeedback('success', '已读回历史进度 · ' + enrich({ map: result.record.map }).mapName);
+        return { ...result, environment: overview() };
+      } finally {
+        release();
+      }
+    });
+    handle('help', () =>
+      fs.readFileSync(path.join(__dirname, '..', '使用说明.txt'), 'utf8').replace(/^\uFEFF/, ''),
+    );
+    handle('save-details', (_event, name, recipeId) => {
+      const state = store.get(),
+        p = state.profiles.find((p) => p.id === state.activeProfileId);
+      const file = saves.details(state.settings.savePath, name);
+      const bound = { ...p, referenceMode: 'slot', saveSlot: file.name };
+      return {
+        ...file,
+        planning: recipeId ? recipeBudget(bound, file, recipeId) : resourceBudget(bound, file),
+      };
+    });
+    handle('compare-saves', (_event, leftName, rightName) =>
+      saves.compare(store.get().settings.savePath, leftName, rightName),
+    );
+    handle('recipe-plan', (_event, id, quantity, saveName) => {
+      const ref = saveName ? saves.details(store.get().settings.savePath, saveName) : null;
+      const current = store.get().profiles.find((p) => p.id === store.get().activeProfileId);
+      // A picker is an explicit read-only reference for this report. It does
+      // not change the profile's default reference or game permissions.
+      const p = { ...current, referenceMode: ref ? 'slot' : 'none', saveSlot: ref?.name || '' };
+      const budget = recipeBudget(p, ref, id);
+      const result = recipePlan(id, quantity, subtractBudget(ref?.metadata.inventory, budget.totals));
+      if (ref)
+        result.reference = {
+          name: ref.name,
+          modifiedAt: ref.modifiedAt,
+          mapName: ref.metadata.mapName,
+          money: ref.metadata.money,
+          inventoryAvailable: Array.isArray(ref.metadata.inventory),
+          hash: ref.hash,
+        };
+      return result;
+    });
+    handle('material-plan', (_event, list, saveName) => {
+      validateCraftList(list);
+      const ref = saveName ? saves.details(store.get().settings.savePath, saveName) : null;
+      const current = store.get().profiles.find((p) => p.id === store.get().activeProfileId);
+      const p = { ...current, referenceMode: ref ? 'slot' : 'none', saveSlot: ref?.name || '' };
+      return materialReport(p, ref, list);
+    });
+    handle('backup', (_event, label) => {
+      const result = saves.capture(store.get().settings.savePath, label);
+      autoBackup?.accept(result);
+      broadcast('event', { type: 'backup', text: '存档备份完成，校验通过' });
+      return { id: result.id, count: result.files.length, environment: overview() };
+    });
+    handle('verify-backup', (_event, id) => {
+      const { manifest } = checkedBackup(id, () => saves.verify(id));
+      return { count: manifest.files.length, label: manifest.label };
+    });
+    handle('inspect-backup', (_event, id) =>
+      checkedBackup(id, () => saves.inspect(id, store.get().settings.savePath)),
+    );
+    handle('rename-backup', (_event, id, label) => {
+      const result = saves.rename(id, label);
+      return { ...result, environment: overview() };
+    });
+    handle('open-backup', async (_event, id) => {
+      const directory = saves.directory(id);
+      const error = await shell.openPath(directory);
+      if (error) throw Error(error);
+      return true;
+    });
+    handle('recover-restore', async (event) => {
+      const recovery = saves.pendingRestore();
+      if (!recovery) throw Error('没有需要处理的中断恢复');
+      if (recovery.error) throw Error(recovery.error);
+      if (!bridge.canStop()) throw Error('请先退出逸剑风云决再处理');
+      const answer = await dialog.showMessageBox(owner(event), {
+        type: 'warning',
+        title: '处理上次中断的恢复',
+        message: '回退到上次恢复开始前的存档？',
+        detail: `上次恢复在 ${recovery.createdAt} 中断。将使用已校验的安全副本回退可能写入的 ${recovery.count} 个文件。\n\n目标目录：${recovery.source}\n\n若发现中断后又产生的新修改，会停止回退以保留新进度。`,
+        buttons: ['取消', '核对文件并回退'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (answer.response !== 1) return { cancelled: true };
+      const result = saves.recoverRestore(() => bridge.canStop());
+      resultFeedback(
+        'success',
+        `中断的恢复已回退 ${result.restored} 个文件；目标：${recovery.source.slice(0, 220)}；恢复前安全副本：${result.safetyId}`,
+      );
+      broadcast('event', { type: 'backup', text: '已回退中断的恢复，安全副本仍然保留' });
+      return { ...result, environment: overview() };
+    });
+    handle('restore', async (event, id) => {
+      const { manifest } = checkedBackup(id, () => saves.verify(id));
+      if (!bridge.canStop()) throw new Error('请先退出逸剑风云决，再恢复存档');
+      const answer = await dialog.showMessageBox(owner(event), {
+        type: 'warning',
+        title: '恢复这份游戏存档？',
+        message: `恢复「${manifest.label}」`,
+        detail: `将覆盖当前存档目录中的 ${manifest.files.length} 个同名文件。恢复前会自动建立并校验安全副本，其他文件会保留。\n\n请确认游戏已退出、Steam 云同步已完成。恢复后若 Steam 提示冲突，请核对时间再选择本地存档。`,
+        buttons: ['取消', '备份当前存档并恢复'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (answer.response !== 1) return { cancelled: true };
+      const source = store.get().settings.savePath;
+      const result = saves.restore(id, source, () => bridge.canStop());
+      resultFeedback(
+        'success',
+        `完整备份「${manifest.label}」已恢复 ${result.restored} 个文件；目标：${source.slice(0, 220)}；恢复前安全副本：${result.safetyId}`,
+      );
+      broadcast('event', { type: 'backup', text: '存档恢复完成，恢复前副本已保留' });
+      return { ...result, environment: overview() };
+    });
+    handle('choose-saves', async (event) => {
+      assertSaveSelectionReady();
+      const localRoot = isTest
+        ? app.getPath('userData')
+        : process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local');
+      const defaultPath = [
+        store.get().settings.savePath,
+        path.join(localRoot, 'Wandering_Sword', 'Saved'),
+        isTest ? app.getPath('userData') : app.getPath('home'),
+      ].find((folder) => folder && fs.existsSync(folder));
+      const selected = await dialog.showOpenDialog(owner(event), {
+        title: '选择逸剑风云决 SaveGames 文件夹',
+        properties: ['openDirectory'],
+        defaultPath,
+      });
+      if (selected.canceled) return { cancelled: true };
+      assertSaveSelectionReady();
+      const root = timeline.validateSource(selected.filePaths[0]);
+      listFiles(root);
+      if (!timeline.error) timeline.configure(root, false, timeline.data.interval);
+      const state = store.setPath('savePath', root);
+      if (!isTest && !timeline.error) {
+        try {
+          bridge.connect(root);
+          bridge.error = '';
+        } catch (e) {
+          bridge.error = timeline.data.enabled ? e.message : '';
+        }
+      }
+      autoBackup?.reset();
+      autoBackup?.check();
+      broadcast('state', state);
+      return { state, environment: overview() };
+    });
+    handle('use-detected-saves', (_event, value) => {
+      assertSaveSelectionReady();
+      if (!detected().includes(value)) throw new Error('不是已检测到的存档目录');
+      const root = timeline.validateSource(value);
+      listFiles(root);
+      if (!timeline.error) timeline.configure(root, false, timeline.data.interval);
+      const state = store.setPath('savePath', value);
+      if (!timeline.error) {
+        try {
+          bridge.connect(root);
+          bridge.error = '';
+        } catch (e) {
+          bridge.error = timeline.data.enabled ? e.message : '';
+        }
+      }
+      autoBackup?.reset();
+      autoBackup?.check();
+      broadcast('state', state);
+      return { state, environment: overview() };
+    });
+    handle('open-folder', async (_event, type) => {
+      const folders = {
+        data: app.getPath('userData'),
+        backups: saves.root,
+        saves: store.get().settings.savePath,
+        game: game.path,
+        timeline: timeline.root,
+      };
+      if (!Object.hasOwn(folders, type) || !folders[type]) throw new Error('目录尚未找到');
+      const error = await shell.openPath(folders[type]);
+      if (error) throw new Error(error);
+      return true;
+    });
+    handle('protection-list', () => protectionArchives.list());
+    handle('protection-history', (_event, id) =>
+      protectionJob('正在校验离线档案', () => protectionArchives.history(id, store)),
+    );
+    handle('protection-inspect', (_event, id, type, recordId, name) =>
+      protectionJob('正在读取历史存档', () => protectionArchives.inspect(id, type, recordId, name)),
+    );
+    handle('protection-export', (event) =>
+      protectionJob('正在导出本机保护资料', async () => {
+        if (pendingBackupCare({ saves }).some((p) => p.blocking !== false))
+          throw Error('请先在存档匣处理未完成的副本清理，再导出全部保护资料');
+        const selected = await dialog.showSaveDialog(owner(event), {
+          title: '导出手札、完整备份、时间线与全部历史档案',
+          defaultPath: path.join(
+            isTest ? app.getPath('userData') : app.getPath('documents'),
+            `逸剑保护资料-${new Date().toISOString().replace(/[:.]/g, '-')}.yijian-protection`,
+          ),
+          filters: [{ name: '逸剑离线保护包', extensions: ['yijian-protection'] }],
+        });
+        if (selected.canceled) return { cancelled: true };
+        protectionArchives.assertSeparated(selected.filePath);
+        let result;
+        try {
+          const options = {
+            archives: protectionArchives,
+            dataRoot: app.getPath('userData'),
+            timelineDirectory: recoveredIsolation?.timelineDirectory || 'game-timeline',
+            file: selected.filePath,
+            recordResult: true,
+          };
+          try {
+            result = await exportComplete(options);
+          } catch (error) {
+            if (error.code !== 'HISTORY_EXPORT_CONFIRMATION_REQUIRED') throw error;
+            const failed = error.failedArchives;
+            const answer = await dialog.showMessageBox(owner(event), {
+              type: 'warning',
+              title: '部分历史档案无法校验',
+              message: `本次仅带走已校验资料，保留 ${failed.length} 份异常历史档案在本机？`,
+              detail:
+                failed
+                  .map((archive) => `「${archive.label}」\n${archive.id}\n${archive.reason}`)
+                  .join('\n\n') +
+                '\n\n这些档案的完整性尚未确认，本次导出不会包含它们。当前手札、完整备份、时间线与其余已校验历史会重新校验后导出。异常原件不会改写或删除；换机前请另外保留本机原始数据目录，并用完好的原保护包恢复。取消不会发布任何保护包。',
+              buttons: ['取消，保留全部原件', '导出已校验资料，异常原件留在本机'],
+              defaultId: 0,
+              cancelId: 0,
+              noLink: true,
+            });
+            if (answer.response !== 1)
+              return { cancelled: true, exportResult: protectionExportReceipt(error.exportResult) };
+            result = await exportComplete({
+              ...options,
+              excludedArchiveIds: failed.map((archive) => archive.id),
+              confirmationToken: error.confirmationToken,
+            });
+          }
+        } catch (e) {
+          if (['EPERM', 'ENOTSUP', 'ENOSYS'].includes(e.code))
+            throw Object.assign(e, {
+              message: '此磁盘不支持安全发布保护包，请导出到本机 NTFS 磁盘后再复制。已有文件未覆盖。',
+            });
+          throw e;
+        }
+        resultFeedback(
+          'info',
+          `离线保护资料已校验：本机 ${result.backups.length} 份完整备份、${result.nodes} 个时间线节点${result.historicalArchives ? `，及 ${result.historicalArchives} 份历史档案` : ''}${result.volumes > 1 ? `。共 ${result.volumes} 卷，请一并带走目录 ${result.file}` : ''}${result.omittedArchives?.length ? `。本次未包含 ${result.omittedArchives.length} 份异常历史档案，原件仍在本机；换机前请另行保留原始数据目录。` : ''}`,
+        );
+        return result;
+      }),
+    );
+    handle('backup-lock', (event, id, locked) =>
+      protectionJob('正在调整副本锁定', async () => {
+        if (typeof locked !== 'boolean') throw Error('副本锁定状态无效');
+        const backup = saves.list().find((b) => b.id === id);
+        if (!backup) throw Error('完整备份已不存在');
+        if (!locked && backup.locked) {
+          const answer = await dialog.showMessageBox(owner(event), {
+            type: 'warning',
+            title: '解锁完整备份',
+            message: '解锁「' + backup.label + '」？',
+            detail:
+              '解锁后可以选择导出并清理这份本机副本。当前副本和游戏进度继续保留，解锁本身不会删除文件。',
+            buttons: ['取消', '解锁这份副本'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          if (answer.response !== 1) return { cancelled: true };
+        }
+        const result = setBackupLock({ saves, id, locked });
+        return { ...result, environment: overview() };
+      }),
+    );
+    handle('backup-cleanup', (event, ids) =>
+      protectionJob('正在导出并核对所选副本', async () => {
+        if (
+          saves.busy ||
+          saves.pendingRestore() ||
+          pendingBackupCare({ saves }).some((p) => p.blocking !== false)
+        )
+          throw Error('请先完成当前存档恢复或副本清理');
+        const available = new Map(saves.list().map((b) => [b.id, b]));
+        if (
+          !Array.isArray(ids) ||
+          !ids.length ||
+          ids.length > 1000 ||
+          new Set(ids).size !== ids.length ||
+          ids.some((id) => typeof id !== 'string' || !available.has(id))
+        )
+          throw Error('请选择 1 至 1000 份仍在本机的完整备份');
+        const backups = ids.map((id) => available.get(id));
+        if (backups.some((b) => b.locked))
+          throw Error('所选副本含已锁定的保护记录，请先取消选择或逐份明确解锁');
+        const selected = await dialog.showSaveDialog(owner(event), {
+          title: '先导出所选副本，再确认清理',
+          defaultPath: path.join(
+            isTest ? app.getPath('userData') : app.getPath('documents'),
+            '逸剑清理留底-' + Date.now() + '.yijian-protection',
+          ),
+          filters: [{ name: '逸剑离线保护包', extensions: ['yijian-protection'] }],
+        });
+        if (selected.canceled) return { cancelled: true };
+        protectionArchives.assertSeparated(selected.filePath);
+        const exported = await exportProtection({
+          dataRoot: app.getPath('userData'),
+          file: selected.filePath,
+          backupIds: ids,
+          includeTimeline: false,
+        });
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'warning',
+          title: '保护包已校验，确认清理所选副本',
+          message: '清理这 ' + backups.length + ' 份本机完整备份？',
+          detail:
+            '已导出并校验：' +
+            exported.file +
+            '\n\n仅删除以下所选副本，游戏存档、其他备份、时间线、离线档案和导出保护包继续保留。删除后需要导入上述保护包才能恢复这些副本。\n\n' +
+            backups.map((b) => b.label + ' · ' + b.createdAt + ' · ' + b.count + ' 个文件').join('\n'),
+          buttons: ['保留本机副本', '清理所列副本'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1)
+          return { cancelled: true, exported: true, file: exported.file, environment: overview() };
+        for (const id of ids) autoBackup?.forget(id);
+        const result = await cleanupExportedBackups({
+          saves,
+          ids,
+          packageFile: exported.file,
+          expectedPackageHash: exported.packageHash,
+        });
+        autoBackup?.check();
+        resultFeedback('info', '所选 ' + result.count + ' 份完整备份已导出留底并清理');
+        return { ...result, file: exported.file, environment: overview() };
+      }),
+    );
+    handle('backup-cleanup-recover', (event, id, mode) =>
+      protectionJob('正在核对未完成的副本清理', async () => {
+        const pending = pendingBackupCare({ saves }).find((p) => p.id === id);
+        if (
+          !pending ||
+          pending.error ||
+          pending.blocking === false ||
+          (mode === 'finish' && pending.canFinish === false) ||
+          !['rollback', 'finish'].includes(mode)
+        )
+          throw Error('副本清理状态无法操作，请保留管理目录并重新核对');
+        let result;
+        if (mode === 'rollback') {
+          if (!pending.canRollback) throw Error('副本已开始删除，请选择原保护包继续完成');
+          result = rollbackBackupCare({ saves, id });
+        } else {
+          const selected = await dialog.showOpenDialog(owner(event), {
+            title: '选择这次清理留底的原保护包',
+            properties: ['openFile'],
+            filters: [{ name: '逸剑离线保护包', extensions: ['yijian-protection'] }],
+          });
+          if (selected.canceled) return { cancelled: true };
+          const file = selected.filePaths[0];
+          protectionArchives.assertSeparated(file);
+          const verified = await readProtectionIndex({ file });
+          if (verified.packageHash !== pending.packageHash)
+            throw Error('这不是原先确认的保护包，请重新选择，暂存副本继续保留');
+          const answer = await dialog.showMessageBox(owner(event), {
+            type: 'warning',
+            title: '继续未完成的副本清理',
+            message: '原保护包已校验，继续清理这 ' + pending.ids.length + ' 份副本？',
+            detail:
+              pending.backups.map((b) => b.label + ' · ' + b.createdAt).join('\n') +
+              '\n\n导出保护包和游戏存档继续保留。',
+            buttons: ['取消', '继续所列清理'],
+            defaultId: 0,
+            cancelId: 0,
+            noLink: true,
+          });
+          if (answer.response !== 1) return { cancelled: true };
+          result = await finishBackupCare({
+            saves,
+            id,
+            packageFile: file,
+            expectedPackageHash: pending.packageHash,
+          });
+        }
+        if (result.phase === 'complete') for (const backupId of result.ids) autoBackup?.forget(backupId);
+        autoBackup?.check();
+        return { ...result, environment: overview() };
+      }),
+    );
+    handle('protection-selected-export', (event, ids) =>
+      protectionJob('正在导出所选完整备份', async () => {
+        const available = new Set(saves.list().map((b) => b.id));
+        if (
+          !Array.isArray(ids) ||
+          !ids.length ||
+          ids.length > 1000 ||
+          new Set(ids).size !== ids.length ||
+          ids.some((id) => typeof id !== 'string' || !available.has(id))
+        )
+          throw Error('请选择 1 至 1000 份仍在本机的完整备份');
+        if (pendingBackupCare({ saves }).some((p) => p.blocking !== false))
+          throw Error('请先在存档匣处理未完成的副本清理，再导出保护资料');
+        const selected = await dialog.showSaveDialog(owner(event), {
+          title: `导出全部手札与所选 ${ids.length} 份完整备份`,
+          defaultPath: path.join(
+            isTest ? app.getPath('userData') : app.getPath('documents'),
+            `逸剑备份选集-${Date.now()}.yijian-protection`,
+          ),
+          filters: [{ name: '逸剑离线保护包', extensions: ['yijian-protection'] }],
+        });
+        if (selected.canceled) return { cancelled: true };
+        protectionArchives.assertSeparated(selected.filePath);
+        const result = await exportProtection({
+          dataRoot: app.getPath('userData'),
+          file: selected.filePath,
+          backupIds: ids,
+          includeTimeline: false,
+        });
+        resultFeedback('info', `所选 ${result.backups.length} 份完整备份和手札已校验并导出，原副本保留`);
+        return result;
+      }),
+    );
+    handle('protection-history-export', (event, id) =>
+      protectionJob('正在导出历史保护资料', async () => {
+        await protectionArchives.history(id, store);
+        const selected = await dialog.showSaveDialog(owner(event), {
+          title: '导出这份离线档案',
+          defaultPath: path.join(
+            isTest ? app.getPath('userData') : app.getPath('documents'),
+            `逸剑历史保护-${id}-${Date.now()}.yijian-protection`,
+          ),
+          filters: [{ name: '逸剑离线保护包', extensions: ['yijian-protection'] }],
+        });
+        if (selected.canceled) return { cancelled: true };
+        try {
+          return await protectionArchives.export(id, selected.filePath);
+        } catch (e) {
+          if (['EPERM', 'ENOTSUP', 'ENOSYS'].includes(e.code))
+            throw Error('请导出到本机 NTFS 磁盘后再复制。已有文件未覆盖。');
+          throw e;
+        }
+      }),
+    );
+    handle('protection-import', (event, mode = 'files') =>
+      protectionJob('正在校验并导入保护资料', async () => {
+        if (!['files', 'directory'].includes(mode)) throw Error('保护资料导入方式无效');
+        const selected = await dialog.showOpenDialog(owner(event), {
+          title: mode === 'directory' ? '选择完整的换机分卷目录' : '导入保护包，可同时选择多份',
+          properties: mode === 'directory' ? ['openDirectory'] : ['openFile', 'multiSelections'],
+          filters: [{ name: '逸剑离线保护包', extensions: ['yijian-protection'] }],
+        });
+        if (selected.canceled) return { cancelled: true };
+        const volumeSet =
+            mode === 'directory'
+              ? await readVolumeSet({ archives: protectionArchives, directory: selected.filePaths[0] })
+              : null,
+          files = volumeSet ? volumeSet.files : selected.filePaths,
+          preview = await previewCompleteSet({
+            archives: protectionArchives,
+            files,
+            ...(volumeSet
+              ? {
+                  receipt: volumeSet.receipt,
+                  directory: volumeSet.directory,
+                  receiptSha256: volumeSet.receiptSha256,
+                }
+              : {}),
+          });
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'question',
+          title: '导入离线保护资料',
+          message: `从 ${preview.volumes} 份保护包保存 ${preview.profiles.length} 个周目、${preview.backups.length} 份完整备份和 ${preview.nodes} 个历史节点${preview.historicalArchives ? `，以及 ${preview.historicalArchives} 份补充历史档案` : ''}？`,
+          detail: `会另建只读离线档案，不替换当前手札和游戏存档。保留 ${preview.bookmarks} 个书签及节点说明。${preview.historicalArchives ? `另有历史完整备份 ${preview.historicalBackups} 份、时间线节点 ${preview.historicalNodes} 个、书签 ${preview.historicalBookmarks} 个，一并导入。` : ''}重复档案经完整校验后沿用；未通过校验的旧档案会原样保留，从本次完好保护包另存可用副本。旧机器的存档目录、账户和自动存读档权限不会启用。\n\n导入后可以浏览记录，再分别确认使用手札或恢复完整备份。保护包含私人游戏进度，请妥善保管。`,
+          buttons: ['取消', '保存离线档案'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1) return { cancelled: true };
+        const result = await importCompleteSet({ archives: protectionArchives, files, preview });
+        const retainedUnverifiedArchives = result.retainedUnverifiedArchives || [];
+        resultFeedback(
+          'info',
+          '离线保护资料已校验并保存，当前游戏进度未改动' +
+            (retainedUnverifiedArchives.length
+              ? `；${retainedUnverifiedArchives.length} 份未通过校验的旧档案原样保留，已从完好保护包另存可用档案`
+              : ''),
+        );
+        return {
+          id: result.id,
+          archives: protectionArchives.list(),
+          historicalArchives: result.historicalArchives || 0,
+          reusedArchives: result.reusedArchives || 0,
+          retainedUnverifiedArchives,
+        };
+      }),
+    );
+    handle('protection-use-journal', (event, id) =>
+      protectionJob('正在核对历史手札', async () => {
+        const history = await protectionArchives.history(id, store);
+        if (!history.compatible) throw Error('历史手札与当前资料不兼容：' + history.compatibilityError);
+        const beforeRevision = store.revision;
+        const journalDigest = (journal) => crypto.createHash('sha256').update(JSON.stringify(journal)).digest('hex');
+        const previewDigest = journalDigest(history.journal);
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'question',
+          title: '使用这份历史手札',
+          message: `用离线档案的 ${history.journal.profiles.length} 个周目替换当前手札？`,
+          detail:
+            '当前手札会另存保护副本。本机路径、显示设置与备份开关继续使用当前设置；历史周目暂不绑定本机存档，可在手札设置的游戏进度中选择。游戏文件和时间线权限不会改变。',
+          buttons: ['取消', '保留当前副本并使用'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1) return { cancelled: true };
+        const checked = await protectionArchives.history(id, store);
+        if (!checked.compatible || journalDigest(checked.journal) !== previewDigest)
+          throw Error('历史手札已变化，请重新核对');
+        if (store.revision !== beforeRevision)
+          throw Error('确认期间当前手札发生了新修改，已取消替换。请保存或关闭其他编辑后重新核对。');
+        const state = store.importData(checked.journal);
+        broadcast('state', state);
+        return { state };
+      }),
+    );
+    handle('protection-restore', (event, id, backupId) =>
+      protectionJob('正在准备迁移备份恢复', async () => {
+        if (
+          bridge.busy ||
+          bridge.loadQueued ||
+          bridge.quiescing ||
+          timeline.data.pending ||
+          saves.busy ||
+          saves.pendingRestore()
+        )
+          throw Error('请先完成或核对当前存读档操作');
+        if (!bridge.canStop()) throw Error('请先退出逸剑风云决，再恢复迁移备份');
+        const source = realDirectory(store.get().settings.savePath);
+        const history = await protectionArchives.history(id, store),
+          backup = history.backups.find((b) => b.id === backupId);
+        if (!backup) throw Error('历史完整备份不存在');
+        const answer = await dialog.showMessageBox(owner(event), {
+          type: 'warning',
+          title: '将历史备份恢复到本机',
+          message: `恢复「${backup.label}」到当前连接的存档目录？`,
+          detail: `将覆盖 ${backup.files.length} 个同名文件：${backup.files.map((f) => f.name).join('、')}。其他文件保留。\n\n目标目录：${source}\n\n会先建立并校验当前完整存档的安全副本，再恢复历史字节。请确认游戏已退出、Steam 云同步已完成，且这是要恢复的游戏账户。历史槽位权限不会用于原生读档；恢复后仍需在游戏内选择存档。`,
+          buttons: ['取消', '保护当前进度并恢复'],
+          defaultId: 0,
+          cancelId: 0,
+          noLink: true,
+        });
+        if (answer.response !== 1) return { cancelled: true };
+        const bound = await protectionArchives.prepareRecovery(id, backupId, saves, source, () =>
+          bridge.canStop(),
+        );
+        const result = saves.restore(bound.id, source, () => bridge.canStop());
+        resultFeedback(
+          'success',
+          `历史备份「${backup.label}」已恢复 ${result.restored} 个文件；目标：${source.slice(0, 220)}；恢复前安全副本：${result.safetyId}`,
+        );
+        broadcast('event', { type: 'backup', text: '历史备份恢复完成，当前进度安全副本已保留' });
+        return { ...result, environment: overview() };
+      }),
+    );
+    handle('export', async (event) => {
+      const result = await dialog.showSaveDialog(owner(event), {
+        title: '导出全部手札与周目',
+        defaultPath: `逸剑手札-${new Date().toISOString().slice(0, 10)}.json`,
+        filters: [{ name: '手札备份', extensions: ['json'] }],
+      });
+      if (result.canceled) return { cancelled: true };
+      const data = store.get();
+      const savePath = data.settings.savePath;
       data.settings.savePath = '';
       data.settings.steamPath = '';
       data.settings.autoBackup = false;
-      fs.writeFileSync(result.filePath, JSON.stringify(data, null, 2), 'utf8');
+      const appPath = app.getAppPath();
+      if (!app.isPackaged && !path.relative(appPath, path.dirname(path.resolve(result.filePath))))
+        throw Error('请选择开发工程根目录以外的导出位置');
+      exportJournal(result.filePath, data, [
+        app.getPath('userData'),
+        savePath,
+        ...detected(),
+        !process.env.YIJIAN_TEST_DATA &&
+          process.env.LOCALAPPDATA &&
+          path.join(process.env.LOCALAPPDATA, 'Wandering_Sword', 'Saved'),
+        game?.path,
+        saves.root,
+        ...(app.isPackaged
+          ? [path.dirname(app.getPath('exe')), appPath]
+          : ['src', 'scripts', 'tests', 'docs', '.github', 'node_modules', 'dist', '.git']
+              .map((name) => path.join(appPath, name))),
+        app.isPackaged && process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'YijianJournal'),
+      ]);
       return { path: result.filePath };
     });
     handle('import', async (event) => {
