@@ -4725,13 +4725,22 @@ async function refreshLiveNpcDetail() {
   )
     await loadWorldReference();
 }
+function environmentSemanticSignature(env) {
+  if (!Array.isArray(env?.timeline?.nodes)) return JSON.stringify(env);
+  const nodes = env.timeline.nodes.map((node) => {
+    if (!node?.record || typeof node.record !== 'object' || Array.isArray(node.record)) return node;
+    const { ageSeconds, gapSeconds, ...record } = node.record;
+    return { ...node, record };
+  });
+  return JSON.stringify({ ...env, timeline: { ...env.timeline, nodes } });
+}
 async function refresh(background = false) {
   const token = ++refreshRequest;
   const next = await call('refresh');
   if (token !== refreshRequest) return;
   const discoverySourceChanged =
     recipeDiscoverySourceSignature(environment) !== recipeDiscoverySourceSignature(next);
-  const changed = JSON.stringify(environment) !== JSON.stringify(next);
+  const changed = environmentSemanticSignature(environment) !== environmentSemanticSignature(next);
   environment = next;
   // A superseding poll must finish the reading update accepted by an older poll.
   refreshReadingsPending ||= !background || changed;

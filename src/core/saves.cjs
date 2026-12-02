@@ -6,11 +6,14 @@ const { readMetadata } = require('./save-reader.cjs');
 const { enrich } = require('./game-data.cjs');
 const { compareRecords } = require('./save-comparison.cjs');
 const { atomicWrite } = require('./store.cjs');
+const { readCachedFile } = require('./fs-stable.cjs');
 const {
   validBackupId,
   realBackupRoot,
   backupDirectory,
-  backupDirectories,
+  backupDirectoryInRealRoot,
+  backupIdsInRealRoot,
+  readManifestInDirectory,
   readBackupManifest,
   anomaly,
 } = require('./backup-anomalies.cjs');
@@ -43,6 +46,42 @@ function safetyFilesDigest(manifest) {
   const files = manifest.files.map(({ name, bytes, sha256, modifiedAt }) => [name, bytes, sha256, modifiedAt]);
   files.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return sha(JSON.stringify([manifest.source, files]));
+}
+function backupSummary(m) {
+  return {
+    id: m.id,
+    label: m.label,
+    createdAt: m.createdAt,
+    count: m.files.length,
+    bytes: m.files.reduce((sum, file) => sum + file.bytes, 0),
+    source: m.source,
+    kind: m.kind,
+    locked: m.locked === true || (m.kind === 'safety' && m.locked !== false),
+  };
+}
+function verificationInDirectory(dir, previous) {
+  try {
+    return readCachedFile(
+      path.join(dir, 'verification.json'),
+      4096,
+      previous,
+      (bytes) => {
+        const result = JSON.parse(bytes.toString('utf8'));
+        if (
+          result?.schema !== 1 ||
+          !Number.isSafeInteger(result.at) ||
+          typeof result.error !== 'string' ||
+          result.error.length > 600
+        )
+          throw Error('invalid verification');
+        return result;
+      },
+      true,
+    );
+  } catch {
+    // An unreadable result must never inherit the previous verification.
+    return { value: { error: '上次的校验结果无法读取，请重新校验副本。' } };
+  }
 }
 function realDirectory(p) {
   if (!p || !fs.existsSync(p)) throw new Error('尚未找到存档目录，请在设置中选择 SaveGames 文件夹');
@@ -84,6 +123,7 @@ class Saves {
     this.busy = false;
     this.cache = new Map();
     this.detailCache = new Map();
+    this.backupMetadata = new Map();
     this.operationFile = path.join(this.root, '.restore-operation.json');
   }
   scan(source) {
@@ -188,62 +228,59 @@ class Saves {
     }));
     return compareRecords(records[0], records[1]);
   }
+  scanBackups() {
+    const previous = this.backupMetadata;
+    this.backupMetadata = new Map();
+    const before = fs.lstatSync(this.root, { bigint: true });
+    const root = realBackupRoot(this.root);
+    const backups = [],
+      anomalies = [],
+      current = new Map();
+    for (const id of backupIdsInRealRoot(root)) {
+      const entry = previous.get(id) || {};
+      try {
+        const dir = backupDirectoryInRealRoot(root, id, entry);
+        entry.manifest = readManifestInDirectory(dir, id, entry.manifest, backupSummary);
+        // Always leaf-lstat verification.json so a newly created receipt or symlink is never masked.
+        const verification = verificationInDirectory(dir, entry.verification);
+        entry.verification = verification?.stat ? verification : undefined;
+        backups.push({ ...entry.manifest.value, verificationError: verification?.value.error || '' });
+        current.set(id, entry);
+      } catch (error) {
+        anomalies.push(anomaly(this.root, id, error));
+      }
+    }
+    const afterRoot = realBackupRoot(this.root);
+    const after = fs.lstatSync(afterRoot, { bigint: true });
+    const sameRoot =
+      process.platform === 'win32'
+        ? afterRoot.toLowerCase() === root.toLowerCase()
+        : afterRoot === root;
+    if (
+      !sameRoot ||
+      !after.isDirectory() ||
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.mtimeNs !== before.mtimeNs ||
+      after.ctimeNs !== before.ctimeNs
+    )
+      throw Error('扫描期间备份目录发生变化，请重新检查');
+    this.backupMetadata = current;
+    backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return { backups, anomalies };
+  }
   list() {
-    return backupDirectories(this.root)
-      .map((id) => {
-        try {
-          const m = readBackupManifest(this.root, id);
-          return {
-            id: m.id,
-            label: m.label,
-            createdAt: m.createdAt,
-            count: m.files.length,
-            bytes: m.files.reduce((s, f) => s + f.bytes, 0),
-            source: m.source,
-            kind: m.kind,
-            locked: m.locked === true || (m.kind === 'safety' && m.locked !== false),
-            verificationError: this.checkResult(m.id)?.error || '',
-          };
-        } catch {
-          return null;
-        }
-      })
-      .filter(Boolean)
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return this.scanBackups().backups;
   }
   anomalies() {
-    return backupDirectories(this.root).flatMap((id) => {
-      try {
-        readBackupManifest(this.root, id);
-        return [];
-      } catch (error) {
-        return [anomaly(this.root, id, error)];
-      }
-    });
+    return this.scanBackups().anomalies;
   }
   directory(id) {
     return backupDirectory(this.root, id);
   }
   checkResult(id) {
     if (!validId(id)) throw Error('备份编号无效');
-    const dir = this.directory(id),
-      file = path.join(dir, 'verification.json');
-    if (!fs.existsSync(file)) return null;
-    try {
-      const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 4096) throw Error('invalid verification');
-      const result = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (
-        result.schema !== 1 ||
-        !Number.isSafeInteger(result.at) ||
-        typeof result.error !== 'string' ||
-        result.error.length > 600
-      )
-        throw Error('invalid verification');
-      return result;
-    } catch {
-      return { error: '上次的校验结果无法读取，请重新校验副本。' };
-    }
+    return verificationInDirectory(this.directory(id))?.value || null;
   }
   recordCheck(id, error = '') {
     if (!validId(id)) throw Error('备份编号无效');
@@ -258,6 +295,7 @@ class Saves {
       }
     }
     atomicWrite(file, { schema: 1, at: Date.now(), error: String(error).slice(0, 600) });
+    this.backupMetadata.delete(id);
   }
   capture(source, label = '手动备份', kind = 'manual') {
     if (this.busy) throw new Error('存档操作进行中，请稍后重试');
@@ -313,10 +351,13 @@ class Saves {
       files,
     };
     durableWrite(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+    this.backupMetadata.delete(id);
     return manifest;
   }
   verify(id) {
     if (!validId(id)) throw new Error('备份编号无效');
+    // Restore, rename, lock and cleanup all verify the actual copy before using it.
+    this.backupMetadata.delete(id);
     const dir = this.directory(id);
     if (!isWithin(dir, fs.realpathSync(this.root))) throw new Error('备份路径无效');
     const m = readBackupManifest(this.root, id);

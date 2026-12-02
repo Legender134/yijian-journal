@@ -130,6 +130,7 @@ function restoreSetup(t, { answer = 1, failPrepare = false, failRestore = false,
     bridge: { busy: false, canStop: () => true },
     timeline: { data: {} },
     realDirectory: (value) => value,
+    assertPlainDirectory: (value) => value,
     store: { get: () => ({ settings: { savePath: 'synthetic-target-SaveGames' } }) },
     protectionArchives: {
       history: async () => ({

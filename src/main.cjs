@@ -17,7 +17,8 @@ const {
   importCompleteSet,
 } = require('./core/complete-migration.cjs');
 const { exportProtection, readProtectionIndex } = require('./core/migration.cjs');
-const { protectionExportReceipt } = require('./core/backup-anomalies.cjs');
+const { protectionExportReceipt, readBackupManifest } = require('./core/backup-anomalies.cjs');
+const { assertPlainDirectory } = require('./core/fs-stable.cjs');
 const {
   setBackupLock,
   cleanupExportedBackups,
@@ -62,6 +63,7 @@ const { isolation: journalRecoveryIsolation, resolveActiveTimelineDirectory } =
 const { showStartupRecovery } = require('./startup-recovery-window.cjs');
 const { Saves, discoverSaveFolders, realDirectory, listFiles } = require('./core/saves.cjs');
 const { detectGame, gameStopped } = require('./core/environment.cjs');
+const { createGameEnvironmentCache } = require('./core/environment-cache.cjs');
 const { encyclopedia, recipePlan, enrich } = require('./core/game-data.cjs');
 const { AutoBackup } = require('./core/auto-backup.cjs');
 const { Timeline } = require('./core/timeline.cjs');
@@ -129,7 +131,8 @@ async function protectionJob(label, work) {
     broadcast('event', { type: 'protection', busy: false, label });
   }
 }
-let gameCheckedAt = -Infinity;
+let gameCheckedAtLastRefresh;
+let refreshingGameEnvironment = false;
 let activity;
 const trayImages = new Map();
 let lastNotificationAt = 0;
@@ -176,6 +179,7 @@ async function launchGame() {
     throw Error('请等待当前存读档完成，再开始游戏');
   if (timeline.data.pending || saves.pendingRestore())
     throw Error('请先在存档匣核对上次中断的操作，再开始游戏');
+  if (typeof gameCache !== 'undefined') gameCache.invalidate();
   bridge.assertLaunchSafe();
   await shell.openExternal('steam://rungameid/1876890');
   resultFeedback(
@@ -188,6 +192,10 @@ async function launchGame() {
 app.setName('YijianJournal');
 if (process.env.YIJIAN_TEST_DATA) app.setPath('userData', path.resolve(process.env.YIJIAN_TEST_DATA));
 const isTest = !!process.env.YIJIAN_TEST_DATA;
+const gameCache = createGameEnvironmentCache({
+  detect: () => (isTest ? { installed: false, path: '', build: '' } : detectGame()),
+  ttlMs: 5000,
+});
 const timelinePreviews = new Map();
 function releaseTimelinePreview(senderId) {
   timelinePreviews.get(senderId)?.();
@@ -235,8 +243,11 @@ function inspectBackups(includeItems = false) {
   try {
     result.care = pendingBackupCare({ saves });
     if (includeItems) {
-      result.backups = saves.list();
-      result.anomalies = saves.anomalies();
+      if (saves.scanBackups) Object.assign(result, saves.scanBackups());
+      else {
+        result.backups = saves.list();
+        result.anomalies = saves.anomalies();
+      }
     } else fs.readdirSync(saves.root);
   } catch (error) {
     // Preserve any records read successfully, but never present a failed
@@ -567,10 +578,8 @@ function makeWindow(compact = false) {
 function toggleCompact() {
   return companion.expand();
 }
-function readGuidance(state = store.get()) {
-  const profile = state.profiles.find((row) => row.id === state.activeProfileId);
-  const mode = profile.referenceMode || (profile.saveSlot ? 'slot' : 'latest');
-  return mode === 'latest' ? bridge?.liveGuidance(state.settings.savePath) || null : null;
+function readGuidance(input = store.activeGuidanceInput()) {
+  return input.referenceMode === 'latest' ? bridge?.liveGuidance(input.savePath) || null : null;
 }
 function readCompanion() {
   const state = store.get(),
@@ -596,7 +605,7 @@ function readCompanion() {
     }
   }
   return {
-    ...companionSnapshot(state, catalog, reference, error, readGuidance(state)),
+    ...companionSnapshot(state, catalog, reference, error, readGuidance()),
     ...companion.status(),
   };
 }
@@ -642,6 +651,7 @@ function connectDetectedSaves() {
   if (!source) return;
   timeline.configure(source, false, 10);
   const state = store.setPath('savePath', source);
+  gameCache.invalidate();
   if (bridge && !isTest) {
     try {
       bridge.connect(source);
@@ -655,15 +665,22 @@ function connectDetectedSaves() {
   broadcast('state', state);
 }
 function refreshGameEnvironment() {
-  if (isTest || quitRequested || bridge?.quiescing) return;
-  const now = performance.now();
-  if (now - gameCheckedAt < 5000) return;
-  gameCheckedAt = now;
-  game = detectGame();
-  windowMonitor?.setTarget(
-    game.path ? path.join(game.path, 'Wandering_Sword', 'Binaries', 'Win64', 'JH-Win64-Shipping.exe') : '',
-  );
-  if (bridge?.reconcileEnvironment()) autoBackup?.check();
+  if (isTest || quitRequested || bridge?.quiescing || refreshingGameEnvironment) return;
+  const next = gameCache.get();
+  game = next;
+  if (next === gameCheckedAtLastRefresh) return;
+  refreshingGameEnvironment = true;
+  let reconciled = false;
+  try {
+    windowMonitor?.setTarget(
+      next.path ? path.join(next.path, 'Wandering_Sword', 'Binaries', 'Win64', 'JH-Win64-Shipping.exe') : '',
+    );
+    reconciled = !!bridge?.reconcileEnvironment();
+    gameCheckedAtLastRefresh = next;
+  } finally {
+    refreshingGameEnvironment = false;
+  }
+  if (reconciled) autoBackup?.check();
 }
 function prepareConfiguredTimeline() {
   const source = store.get().settings.savePath;
@@ -733,7 +750,7 @@ function overview() {
     goalProgress: goalProgress(profile, goalReference, goalError),
     allocations,
     journey,
-    flow: flowSnapshot(profile, goalReference, goalError, readGuidance(state)),
+    flow: flowSnapshot(profile, goalReference, goalError, readGuidance()),
     preferredSave: preferred,
     preferredSaveMissing: !!preferred && !latest,
     backups: backupInspection.backups,
@@ -937,8 +954,8 @@ app.whenReady().then(async () => {
     appUpdates = new UpdateService(updateOptions);
     saves = new Saves(path.join(app.getPath('userData'), 'save-backups'), { allowUnavailable: true });
     protectionArchives = new ProtectionArchives(app.getPath('userData'), () => store.get().settings.savePath);
-    game = isTest ? { installed: false, path: '', build: '' } : detectGame();
-    gameCheckedAt = performance.now();
+    game = gameCache.get();
+    gameCheckedAtLastRefresh = game;
     timeline = new Timeline(
       resolveActiveTimelineDirectory(
         app.getPath('userData'),
@@ -952,7 +969,7 @@ app.whenReady().then(async () => {
       : bridgeStateRoot(game, app.getPath('userData'), isTest);
     bridge = new GameBridge(bridgeRoot, timeline, {
       guidanceFile: path.join(app.getPath('userData'), 'live-guidance.json'),
-      getGame: () => (isTest ? game : detectGame()),
+      getGame: (options) => gameCache.get(options),
       stopped: gameStopped,
       blocked: () =>
         !!protectionJobPromise ||
@@ -1164,6 +1181,7 @@ app.whenReady().then(async () => {
         saves.details(store.get().settings.savePath, command.saveSlot);
       const previousAutoBackup = store.get().settings.autoBackup;
       const state = store.mutate(intentDraftCommit || command, trustedContext);
+      if (command?.type === 'settings') gameCache.invalidate();
       if (command?.type === 'settings' && Object.hasOwn(command.value || {}, 'companionPosition'))
         companion?.resetLayout();
       if (state.settings.autoBackup !== previousAutoBackup) {
@@ -1231,6 +1249,7 @@ app.whenReady().then(async () => {
     handle('shortcuts-configure', (_event, value) => {
       if (quitRequested) throw Error('手札正在退出');
       shortcuts.configure(value, (next) => store.setShortcuts(next));
+      gameCache.invalidate();
       broadcast('state', store.get());
       return { state: store.get(), environment: overview() };
     });
@@ -1261,6 +1280,7 @@ app.whenReady().then(async () => {
         });
         return answer.response === 1 ? 'launch-only' : answer.response === 2;
       };
+      gameCache.invalidate();
       const result = await quickStart.start();
       if (result.cancelled) return result;
       if (!result.launchOnly) clearOperationFault();
@@ -1283,6 +1303,7 @@ app.whenReady().then(async () => {
       });
       if (answer.response !== 1) return { cancelled: true };
       if (!bridge.canStop()) throw Error('请先退出游戏');
+      gameCache.invalidate();
       const backup = saves.capture(store.get().settings.savePath, '游戏接入前保护副本', 'safety');
       saves.verify(backup.id);
       const installed = bridge.install();
@@ -1315,6 +1336,7 @@ app.whenReady().then(async () => {
         throw Error('时间线设置无效');
       if (bridge.busy || bridge.loadQueued) throw Error('请等待当前存读档完成');
       if (isTest && value.enabled) throw Error('测试环境不启用游戏自动保存');
+      gameCache.invalidate();
       const source = store.get().settings.savePath;
       if (value.enabled && !timeline.data.enabled) {
         const installed = bridge.installation();
@@ -1555,6 +1577,7 @@ app.whenReady().then(async () => {
       listFiles(root);
       if (!timeline.error) timeline.configure(root, false, timeline.data.interval);
       const state = store.setPath('savePath', root);
+      gameCache.invalidate();
       if (!isTest && !timeline.error) {
         try {
           bridge.connect(root);
@@ -1575,6 +1598,7 @@ app.whenReady().then(async () => {
       listFiles(root);
       if (!timeline.error) timeline.configure(root, false, timeline.data.interval);
       const state = store.setPath('savePath', value);
+      gameCache.invalidate();
       if (!timeline.error) {
         try {
           bridge.connect(root);
@@ -1675,13 +1699,19 @@ app.whenReady().then(async () => {
     handle('backup-lock', (event, id, locked) =>
       protectionJob('正在调整副本锁定', async () => {
         if (typeof locked !== 'boolean') throw Error('副本锁定状态无效');
-        const backup = saves.list().find((b) => b.id === id);
-        if (!backup) throw Error('完整备份已不存在');
-        if (!locked && backup.locked) {
+        let manifest;
+        try {
+          manifest = readBackupManifest(saves.root, id);
+        } catch {
+          throw Error('完整备份已不存在');
+        }
+        const currentlyLocked =
+          manifest.locked === true || (manifest.kind === 'safety' && manifest.locked !== false);
+        if (!locked && currentlyLocked) {
           const answer = await dialog.showMessageBox(owner(event), {
             type: 'warning',
             title: '解锁完整备份',
-            message: '解锁「' + backup.label + '」？',
+            message: '解锁「' + manifest.label + '」？',
             detail:
               '解锁后可以选择导出并清理这份本机副本。当前副本和游戏进度继续保留，解锁本身不会删除文件。',
             buttons: ['取消', '解锁这份副本'],
@@ -1960,7 +1990,9 @@ app.whenReady().then(async () => {
         )
           throw Error('请先完成或核对当前存读档操作');
         if (!bridge.canStop()) throw Error('请先退出逸剑风云决，再恢复迁移备份');
-        const source = realDirectory(store.get().settings.savePath);
+        const configuredSavePath = store.get().settings.savePath;
+        assertPlainDirectory(configuredSavePath);
+        const source = realDirectory(configuredSavePath);
         const history = await protectionArchives.history(id, store),
           backup = history.backups.find((b) => b.id === backupId);
         if (!backup) throw Error('历史完整备份不存在');
@@ -2137,6 +2169,7 @@ app.whenReady().then(async () => {
       else if (action === 'reset-layout') {
         if (w === companion.window) {
           const state = store.mutate({ type: 'settings', value: { companionPosition: 'top-right' } });
+          gameCache.invalidate();
           companion.resetLayout();
           broadcast('state', state);
         } else {
@@ -2211,7 +2244,7 @@ app.whenReady().then(async () => {
     let lastGuidance = '';
     guidanceTimer = setInterval(() => {
       if (quitRequested) return;
-      const state = store.get();
+      const state = store.activeGuidanceInput();
       const guidance = readGuidance(state);
       const key = JSON.stringify([
         state.activeProfileId,

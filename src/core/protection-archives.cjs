@@ -8,6 +8,7 @@ const { readMetadata } = require('./save-reader.cjs');
 const { enrich } = require('./game-data.cjs');
 const { validateState, atomicWrite } = require('./store.cjs');
 const { bindHistoricalBackup } = require('./migration-recovery.cjs');
+const { assertPlainDirectory } = require('./fs-stable.cjs');
 const idOK = (id) => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
 const normalize = (p) => path.resolve(p).toLowerCase();
 const inside = (a, b) => normalize(a) === normalize(b) || normalize(a).startsWith(normalize(b) + path.sep);
@@ -129,7 +130,9 @@ class ProtectionArchives {
     };
   }
   async prepareRecovery(id, backupId, saves, expectedSource, stopped) {
-    const source = realDirectory(this.getSource());
+    const rawSource = this.getSource();
+    assertPlainDirectory(rawSource);
+    const source = realDirectory(rawSource);
     if (normalize(source) !== normalize(expectedSource)) throw Error('本机存档目录已变化，请重新确认');
     if (!stopped()) throw Error('请先退出游戏再恢复迁移备份');
     const targetDirectory = path.join(this.root('protection-recovery'), crypto.randomUUID());
@@ -138,7 +141,9 @@ class ProtectionArchives {
       id: backupId,
       targetDirectory,
     });
-    if (normalize(realDirectory(this.getSource())) !== normalize(source))
+    const afterSource = this.getSource();
+    assertPlainDirectory(afterSource);
+    if (normalize(realDirectory(afterSource)) !== normalize(source))
       throw Error('本机存档目录已变化，准备副本已保留');
     return bindHistoricalBackup({ saves, payloadDirectory: staged.payloadDirectory, source, stopped });
   }

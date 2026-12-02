@@ -309,12 +309,15 @@ function publishTemp(temp, file) {
   }
 }
 function atomicWrite(file, value, preservePrevious = false) {
+  atomicWriteBytes(file, JSON.stringify(value, null, 2), preservePrevious);
+}
+function atomicWriteBytes(file, bytes, preservePrevious = false) {
   assertPlainAncestors(path.dirname(file));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const current = plainStateFile(file);
   const previous = file + '.previous';
   plainStateFile(previous);
-  const temp = stageBytes(file, JSON.stringify(value, null, 2));
+  const temp = stageBytes(file, bytes);
   if (current && !preservePrevious)
     publishTemp(stageBytes(previous, readPlain(file, MAX_JOURNAL_BYTES)), previous);
   publishTemp(temp, file);
@@ -397,6 +400,15 @@ class Store {
   }
   get() {
     return clone(this.state);
+  }
+  activeGuidanceInput() {
+    const { activeProfileId, profiles, settings } = this.state;
+    const profile = profiles.find((row) => row.id === activeProfileId);
+    return {
+      activeProfileId,
+      savePath: settings.savePath,
+      referenceMode: profile.referenceMode || (profile.saveSlot ? 'slot' : 'latest'),
+    };
   }
   commit(next) {
     validateState(next, this.ids);
@@ -1039,6 +1051,7 @@ module.exports = {
   defaults,
   validateState,
   atomicWrite,
+  atomicWriteBytes,
   text,
   MAX_JOURNAL_BYTES,
 };
