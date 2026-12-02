@@ -1,13 +1,14 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
 const base = path.resolve(__dirname, '..'),
-  out = path.join(base, '.test-data', 'reading-scale-' + Date.now());
+  out = resolveContainedPath(base, '.test-data', 'reading-scale-' + Date.now());
 const userdata = path.join(out, 'userdata'),
   temp = path.join(out, 'temp');
-for (const dir of [userdata, temp, path.join(temp, 'node-cache'), path.join(base, 'test-results')])
+for (const dir of [userdata, temp, path.join(temp, 'node-cache'), resolveContainedPath(base, 'test-results')])
   fs.mkdirSync(dir, { recursive: true });
 process.env.TEMP = process.env.TMP = process.env.TMPDIR = temp;
 process.env.NODE_COMPILE_CACHE = path.join(temp, 'node-cache');
@@ -323,7 +324,7 @@ async function capture(win, name) {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results/reading-scale-result.json'),
+      resolveContainedPath(base, 'test-results/reading-scale-result.json'),
       JSON.stringify({ ...report, evidence: out }, null, 2),
     );
   }

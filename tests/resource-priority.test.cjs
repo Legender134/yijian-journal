@@ -1,4 +1,5 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
@@ -217,12 +218,7 @@ test('same-person same-item gift priorities keep each intent distinguishable bef
     resourceBudget({ ...p, resourcePriority: order }, ref).priorityOwners.map((row) => row.description),
     [b.description, a.description],
   );
-  const { createResourcePriorityViews } = await import(
-    'data:text/javascript;base64,' +
-      Buffer.from(
-        fs.readFileSync(path.join(__dirname, '../src/renderer/resource-priority-views.js'), 'utf8'),
-      ).toString('base64')
-  );
+  const { createResourcePriorityViews } = await loadRenderer('resource-priority-views.js');
   const esc = (value) =>
     String(value).replace(
       /[&<>"']/g,
@@ -243,12 +239,7 @@ test('same-person same-item gift priorities keep each intent distinguishable bef
 });
 
 test('priority preview links known allocated items and each alternative without multiplying the group shortage', async () => {
-  const { createResourcePriorityViews } = await import(
-    'data:text/javascript;base64,' +
-      Buffer.from(
-        fs.readFileSync(path.join(__dirname, '../src/renderer/resource-priority-views.js'), 'utf8'),
-      ).toString('base64')
-  );
+  const { createResourcePriorityViews } = await loadRenderer('resource-priority-views.js');
   const esc = (value) =>
     String(value).replace(
       /[&<>"']/g,
@@ -307,12 +298,7 @@ test('priority preview links known allocated items and each alternative without 
 });
 
 test('gift purpose and preview titles link their exact identities while personal plan names stay literal', async () => {
-  const { createResourcePriorityViews } = await import(
-    'data:text/javascript;base64,' +
-      Buffer.from(
-        fs.readFileSync(path.join(__dirname, '../src/renderer/resource-priority-views.js'), 'utf8'),
-      ).toString('base64')
-  );
+  const { createResourcePriorityViews } = await loadRenderer('resource-priority-views.js');
   const esc = (value) =>
     String(value ?? '').replace(
       /[&<>"']/g,

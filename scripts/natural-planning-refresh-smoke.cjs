@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Normal foreground refresh, isolated synthetic saves, no injected refresh events.
 const fs = require('node:fs'),
@@ -20,10 +21,10 @@ const expectedExecutable = path.join(
 const override = process.env.YIJIAN_EXECUTABLE;
 if (override && path.resolve(override).toLowerCase() !== expectedExecutable.toLowerCase())
   throw Error('只接受本候选打包的逸剑手札.exe作为UI测试目标');
-const data = path.join(base, '.test-data', 'natural-planning-refresh-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'natural-planning-refresh-' + Date.now());
 const userData = path.join(data, 'userdata'),
   saves = path.join(data, 'synthetic-SaveGames');
-const results = path.join(base, 'test-results');
+const results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(saves, { recursive: true });
 fs.mkdirSync(results, { recursive: true });
 const file = path.join(saves, '0.sav');
@@ -102,7 +103,7 @@ const errors = [],
       { timeout: 13000 },
     );
     checks.push('关闭自动备份时，当前行程仍会自然读取新存档并投射任务完成');
-    await page.screenshot({ path: path.join(results, 'natural-planning-journey.png') });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'natural-planning-journey.png') });
     await openMainPage(page, 'home');
     await page.locator('.home-optional > summary').click();
     await page.locator('[data-action="recipe-discovery-open"]').first().click();
@@ -124,7 +125,7 @@ const errors = [],
       expectedHash,
     );
     checks.push('余料配方页自然跟随库存变化，更新可支持的配方');
-    await page.screenshot({ path: path.join(results, 'natural-planning-recipe-discovery.png') });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'natural-planning-recipe-discovery.png') });
     expectedHash = save(4, true);
     const setup = await page.evaluate(async () => {
       const commands = [
@@ -188,13 +189,13 @@ const errors = [],
     await openMainPage(page, 'home');
     checks.push('首页下一步优先显示尚需行动的制作与个人事项，已备齐材料留在完整行程统计，不占摘要三个位置');
     await page.screenshot({
-      path: path.join(results, 'natural-planning-home-next.png'),
+      path: resolveContainedPath(base, results, 'natural-planning-home-next.png'),
       animations: 'disabled',
     });
     assert.equal(hash(fs.readFileSync(file)), expectedHash);
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'natural-planning-refresh-result.json'),
+      resolveContainedPath(base, results, 'natural-planning-refresh-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -211,11 +212,11 @@ const errors = [],
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'natural-planning-refresh-result.json'),
+      resolveContainedPath(base, results, 'natural-planning-refresh-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
-      await page.screenshot({ path: path.join(results, 'natural-planning-failure.png') }).catch(() => {});
+      await page.screenshot({ path: resolveContainedPath(base, results, 'natural-planning-failure.png') }).catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;
   } finally {

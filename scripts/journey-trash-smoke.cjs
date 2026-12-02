@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, openIntentEditorActions, revealJournalAction } = require('./ui-smoke-actions.cjs');
 // Single personal-arrangement recovery in real windows; synthetic journal/saves only.
 const fs = require('node:fs'),
@@ -21,10 +22,10 @@ const base = path.resolve(__dirname, '..'),
   );
 if (override && path.resolve(override).toLowerCase() !== executable.toLowerCase())
   throw Error('只接受本候选实际EXE');
-const data = path.join(base, '.test-data', 'journey-trash-' + Date.now()),
+const data = resolveContainedPath(base, '.test-data', 'journey-trash-' + Date.now()),
   userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames'),
-  results = path.join(base, 'test-results');
+  results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(source, { recursive: true });
 fs.mkdirSync(results, { recursive: true });
 const file = path.join(source, '1.sav');
@@ -426,7 +427,7 @@ async function written(file) {
     assert.deepEqual((await current()).journeyTrash.find((r) => r.id === goalTrash.id).record, latestGoal);
     checks.push('已删除目标的配方可预览与查看图鉴，返回保留原全文和恢复入口且不修改档案');
     await page.screenshot({
-      path: path.join(results, 'goal-trash-full-content.png'),
+      path: resolveContainedPath(base, results, 'goal-trash-full-content.png'),
       animations: 'disabled',
     });
     await page.keyboard.press('Escape');
@@ -460,7 +461,7 @@ async function written(file) {
     assert.match(await page.locator('#overlay').innerText(), /收集数量：10 件/);
     assert(!(await page.locator('#overlay').innerText()).includes('制作次数'));
     await page.screenshot({
-      path: path.join(results, 'item-goal-removal-count.png'),
+      path: resolveContainedPath(base, results, 'item-goal-removal-count.png'),
       animations: 'disabled',
     });
     await page.locator('[data-action="goal-remove-confirm"]').click();
@@ -474,7 +475,7 @@ async function written(file) {
     assert.match(await page.locator('#overlay').innerText(), /收集数量：10 件/);
     assert(!(await page.locator('#overlay').innerText()).includes('制作次数'));
     await page.screenshot({
-      path: path.join(results, 'item-goal-recovery-count.png'),
+      path: resolveContainedPath(base, results, 'item-goal-recovery-count.png'),
       animations: 'disabled',
     });
     await page.keyboard.press('Escape');
@@ -631,7 +632,7 @@ async function written(file) {
       /小窗后来更新的完整计划[\s\S]*制作次数 4[\s\S]*制作次数 6[\s\S]*不自动打开或改变当前编辑清单/,
     );
     await page.screenshot({
-      path: path.join(results, 'craft-plan-trash-full-content.png'),
+      path: resolveContainedPath(base, results, 'craft-plan-trash-full-content.png'),
       animations: 'disabled',
     });
     await page.keyboard.press('Escape');
@@ -740,7 +741,7 @@ async function written(file) {
     assert.equal(hash(), initialSaveHash);
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'journey-trash-result.json'),
+      resolveContainedPath(base, results, 'journey-trash-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -757,12 +758,12 @@ async function written(file) {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'journey-trash-result.json'),
+      resolveContainedPath(base, results, 'journey-trash-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(results, 'journey-trash-failure.png'), timeout: 15000 })
+        .screenshot({ path: resolveContainedPath(base, results, 'journey-trash-failure.png'), timeout: 15000 })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;

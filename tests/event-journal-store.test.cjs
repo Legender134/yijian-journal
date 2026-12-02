@@ -8,6 +8,7 @@ const { Store } = require('../src/core/store.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const migration = require('../src/core/migration.cjs');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-journal-store-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const manual = {
   type: 'journal-entry-put',
   title: '见到卫霍',

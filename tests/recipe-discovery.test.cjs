@@ -1,4 +1,5 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -355,10 +356,7 @@ test('discovery distinguishes the actual product, variable yield and alternative
 });
 
 test('discovery cards show conditional totals and exact product links separately from learning blueprints', async () => {
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/recipe-discovery-views.js'), 'utf8');
-  const { createRecipeDiscoveryViews } = await import(
-    'data:text/javascript;base64,' + Buffer.from(source).toString('base64')
-  );
+  const { createRecipeDiscoveryViews } = await loadRenderer('recipe-discovery-views.js');
   const views = createRecipeDiscoveryViews({
     esc: String,
     act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,

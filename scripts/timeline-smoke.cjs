@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { chooseCodexKind } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -10,8 +11,9 @@ const { Store } = require('../src/core/store.cjs'),
 const { syntheticSave } = require('../tests/fixtures.cjs'),
   catalog = require('../src/data/catalog.cjs');
 const index = require('../src/data/game-index.json');
-const base = path.resolve(__dirname, '..'),
-  data = fs.mkdtempSync(path.join(base, '.test-data', 'timeline-ui-'));
+const base = path.resolve(__dirname, '..');
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'timeline-ui-'));
 const source = path.join(data, '76561190000000000', 'SaveGames');
 fs.mkdirSync(source, { recursive: true });
 const store = new Store(data, catalog);
@@ -74,7 +76,7 @@ let app;
         return e.scrollWidth > e.clientWidth + 1;
       });
       assert.equal(overflow, false);
-      await win.screenshot({ path: path.join(base, 'test-results', `timeline-${size[0]}.png`) });
+      await win.screenshot({ path: resolveContainedPath(base, 'test-results', `timeline-${size[0]}.png`) });
     }
     await win.locator('.timeline-node [data-action="timeline-preview"]').last().click();
     await win.locator('.drawer[aria-label="时间线节点预览"]').waitFor();
@@ -88,7 +90,7 @@ let app;
       await win.locator('[data-action="timeline-load"]').getAttribute('data-id'),
     );
     assert.match(blockedLoad.error, /测试环境不执行游戏读档/);
-    await win.screenshot({ path: path.join(base, 'test-results', 'timeline-preview.png') });
+    await win.screenshot({ path: resolveContainedPath(base, 'test-results', 'timeline-preview.png') });
     await win.locator('[data-action="close-overlay"]').first().click();
     const released = await win.evaluate(() => window.journal.timelineRelease());
     assert.equal(released.ok, true);
@@ -130,7 +132,7 @@ let app;
       await win.locator('[data-action="close-overlay"]').first().click();
     }
     await win.locator('#list-search').fill('白光剑');
-    await win.screenshot({ path: path.join(base, 'test-results', 'quality-colored-items.png') });
+    await win.screenshot({ path: resolveContainedPath(base, 'test-results', 'quality-colored-items.png') });
     await chooseCodexKind(win, '人物');
     await win.locator('#list-search').fill('卫霍');
     assert.equal(await win.locator('.database-card .codex-result-heading > strong .quality-text').count(), 0);
@@ -160,7 +162,7 @@ let app;
     process.exitCode = 1;
   } finally {
     fs.writeFileSync(
-      path.join(base, 'test-results', 'timeline-ui-report.json'),
+      resolveContainedPath(base, 'test-results', 'timeline-ui-report.json'),
       JSON.stringify(report, null, 2),
     );
     if (app) await app.close();

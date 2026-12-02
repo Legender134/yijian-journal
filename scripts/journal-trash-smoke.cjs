@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, revealJournalAction } = require('./ui-smoke-actions.cjs');
 // Recoverable records in real main/compact windows. All data and saves are synthetic.
 const fs = require('node:fs'),
@@ -21,10 +22,10 @@ const executable = path.join(
 );
 if (override && path.resolve(override).toLowerCase() !== executable.toLowerCase())
   throw Error('只接受本候选的实际 EXE');
-const data = path.join(base, '.test-data', 'journal-trash-' + Date.now()),
+const data = resolveContainedPath(base, '.test-data', 'journal-trash-' + Date.now()),
   userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames'),
-  results = path.join(base, 'test-results');
+  results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(source, { recursive: true });
 fs.mkdirSync(results, { recursive: true });
 const saveFile = path.join(source, '1.sav');
@@ -323,7 +324,7 @@ async function recordActionsFit(target) {
     await page.keyboard.press('Escape');
     assert.equal((await current()).journalTrash.length, 0);
     assert((await current()).journalEntries.some((entry) => entry.id === newer.id));
-    await page.screenshot({ path: path.join(results, 'journal-trash-history-readonly.png'), timeout: 15000 });
+    await page.screenshot({ path: resolveContainedPath(base, results, 'journal-trash-history-readonly.png'), timeout: 15000 });
     checks.push('保护包中的已删除记录可只读检索全文，导入浏览不替换当前手札');
     await app.close();
     app = null;
@@ -336,7 +337,7 @@ async function recordActionsFit(target) {
     assert.equal(hash(), initialSaveHash);
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(results, 'journal-trash-result.json'),
+      resolveContainedPath(base, results, 'journal-trash-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -353,12 +354,12 @@ async function recordActionsFit(target) {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'journal-trash-result.json'),
+      resolveContainedPath(base, results, 'journal-trash-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(results, 'journal-trash-failure.png'), timeout: 15000 })
+        .screenshot({ path: resolveContainedPath(base, results, 'journal-trash-failure.png'), timeout: 15000 })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;

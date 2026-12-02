@@ -14,6 +14,7 @@ const { Store } = require('../src/core/store.cjs'),
 const catalog = require('../src/data/catalog.cjs'),
   { syntheticSave } = require('./fixtures.cjs');
 const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'yijian-complete-migration-test-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const hash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 // Keep this synthetic merge on ordinary file IO. Windows Node's native
 // cpSync directory fast path can terminate instead of throwing (#63970).
@@ -104,7 +105,6 @@ test.before(async () => {
   fileB = path.join(root, '第二台全部资料.yijian-protection');
   await complete.exportComplete({ ...b, file: fileB });
 });
-test.after(() => console.log('Retained synthetic complete-migration fixtures: ' + root));
 test('one main export includes current data and all prior histories, without replacing the receiving journal or saves', async () => {
   const journal = fs.readFileSync(path.join(c.dataRoot, 'journal.json')),
     foreign = fs.readFileSync(path.join(c.source, '28.sav'));

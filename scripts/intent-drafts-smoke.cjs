@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, openIntentEditorActions } = require('./ui-smoke-actions.cjs');
 // Real main/compact windows with isolated synthetic saves; no real game integration.
 const fs = require('node:fs'),
@@ -7,13 +8,14 @@ const fs = require('node:fs'),
   { createHash } = require('node:crypto');
 const base = path.resolve(__dirname, '..'),
   data = path.join(
-    process.env.YIJIAN_INTENT_EVIDENCE || path.join(base, '.test-data'),
+    process.env.YIJIAN_INTENT_EVIDENCE || resolveContainedPath(base, '.test-data'),
     'intent-drafts-' + Date.now(),
   ),
   userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames'),
-  results = process.env.YIJIAN_INTENT_EVIDENCE ? path.join(data, 'results') : path.join(base, 'test-results'),
+  results = process.env.YIJIAN_INTENT_EVIDENCE ? path.join(data, 'results') : resolveContainedPath(base, 'test-results'),
   toolTemp = path.join(data, 'tool-temp');
+const resultPath = (name) => resolveContainedPath(process.env.YIJIAN_INTENT_EVIDENCE ? data : base, results, name);
 fs.mkdirSync(toolTemp, { recursive: true });
 for (const key of ['TEMP', 'TMP', 'TMPDIR']) process.env[key] = toolTemp;
 const { _electron } = require('playwright'),
@@ -205,13 +207,13 @@ async function collectionQuantityJourney() {
   await companion.locator('[data-compact-detail="flow-personal"] > summary').click();
   await companion.waitForFunction(() => document.body.textContent.includes('铁矿石 × 10'));
   assert.match(await companion.locator('[data-companion-itinerary]').innerText(), /采集铁矿石 10 个/);
-  await companion.screenshot({ path: path.join(results, 'item-quantity-compact.png') });
+  await companion.screenshot({ path: resultPath('item-quantity-compact.png') });
   await page.locator('.topbar [data-action="search"]').click();
   await page.locator('#global-search').fill('铁矿石');
   await page.waitForFunction(() =>
     document.querySelector('#global-results').textContent.includes('铁矿石 × 10'),
   );
-  await page.screenshot({ path: path.join(results, 'item-quantity-search.png') });
+  await page.screenshot({ path: resultPath('item-quantity-search.png') });
   await page.keyboard.press('Escape');
   await nav('goals');
   await page.locator('[data-action="goal-edit"][data-id="' + goal.id + '"]').click();
@@ -299,7 +301,7 @@ async function collectionQuantityJourney() {
   );
   assert.match(await page.locator('[data-itinerary]').innerText(), /铁矿石 × 12/);
   assert.match(await page.locator('[data-itinerary]').innerText(), /给掌柜留用的铁矿石/);
-  await page.screenshot({ path: path.join(results, 'item-quantity-restarted.png') });
+  await page.screenshot({ path: resultPath('item-quantity-restarted.png') });
   await page
     .locator('[data-journey-id="' + todoAction.id + '"] [data-action="journey-itinerary-add"]')
     .click();
@@ -584,9 +586,9 @@ async function collectionQuantityJourney() {
     checks.push('资料版本暂不识别原地点时仍可查看原引用、完整文字和选项，由用户明确放弃');
     assert.equal(hash(), initialSaveHash);
     assert.deepEqual(errors, []);
-    await page.screenshot({ path: path.join(results, 'intent-drafts-final.png'), timeout: 15000 });
+    await page.screenshot({ path: resultPath('intent-drafts-final.png'), timeout: 15000 });
     fs.writeFileSync(
-      path.join(results, 'intent-drafts-result.json'),
+      resultPath('intent-drafts-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -603,12 +605,12 @@ async function collectionQuantityJourney() {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'intent-drafts-result.json'),
+      resultPath('intent-drafts-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(results, 'intent-drafts-failure.png'), timeout: 15000 })
+        .screenshot({ path: resultPath('intent-drafts-failure.png'), timeout: 15000 })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;

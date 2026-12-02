@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -8,11 +9,11 @@ const { Store } = require('../src/core/store.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const base = path.resolve(__dirname, '..');
-const data = path.join(base, '.test-data', 'resource-priority-ui-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'resource-priority-ui-' + Date.now());
 const userData = path.join(data, 'userdata'),
   saves = path.join(data, 'synthetic-SaveGames');
 fs.mkdirSync(saves, { recursive: true });
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 const save = path.join(saves, '0.sav');
 let controlledSave;
 function writeSynthetic(seconds) {
@@ -317,7 +318,7 @@ const grant = (data, id) =>
     };
     fs.writeFileSync(path.join(data, 'report.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results', 'resource-priority-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'resource-priority-ui-result.json'),
       JSON.stringify(report, null, 2),
     );
   }

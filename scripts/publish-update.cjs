@@ -228,7 +228,10 @@ function main(args) {
     !report.passed ||
     report.jobs.length !== jobs.length ||
     jobs.some(
-      (job) => !report.jobs.some((run) => run.script === job && run.exitCode === 0 && !run.reusedFrom),
+      (job) =>
+        !report.jobs.some(
+          (run) => run.script === job && run.exitCode === 0 && run.coverage === 'all-groups' && !run.reusedFrom,
+        ),
     )
   )
     throw Error('A complete fresh regression of this exact package is required');

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { revealMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -8,11 +9,11 @@ const { createHash } = require('node:crypto'),
 const { Store } = require('../src/core/store.cjs'),
   { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.resolve(__dirname, '..'),
-  out = path.join(base, '.test-data', 'navigation-focus-' + Date.now());
+  out = resolveContainedPath(base, '.test-data', 'navigation-focus-' + Date.now());
 const userdata = path.join(out, 'userdata'),
   saves = path.join(out, 'synthetic-SaveGames'),
   temp = path.join(out, 'temp');
-for (const dir of [userdata, saves, temp, path.join(base, 'test-results')])
+for (const dir of [userdata, saves, temp, resolveContainedPath(base, 'test-results')])
   fs.mkdirSync(dir, { recursive: true });
 process.env.TEMP = process.env.TMP = temp;
 const save = path.join(saves, '1.sav');
@@ -190,7 +191,7 @@ async function changeState(win) {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results/navigation-focus-result.json'),
+      resolveContainedPath(base, 'test-results/navigation-focus-result.json'),
       JSON.stringify({ ...report, evidence: out }, null, 2),
     );
   }

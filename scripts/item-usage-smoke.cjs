@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 // Exact-item usage and allocation continuity, real windows and synthetic save files.
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -20,10 +21,10 @@ const base = path.resolve(__dirname, '..'),
   );
 if (override && path.resolve(override).toLowerCase() !== executable.toLowerCase())
   throw Error('只接受本候选实际EXE');
-const data = path.join(base, '.test-data', 'item-usage-' + Date.now()),
+const data = resolveContainedPath(base, '.test-data', 'item-usage-' + Date.now()),
   userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames'),
-  results = path.join(base, 'test-results');
+  results = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(source, { recursive: true });
 fs.mkdirSync(results, { recursive: true });
 const file = path.join(source, '1.sav');
@@ -175,7 +176,7 @@ async function stock(target = page) {
     assert.equal((await current()).reservations['10216'], 2);
     await page.locator('.item-usage').scrollIntoViewIfNeeded();
     await page.screenshot({
-      path: path.join(results, 'item-usage-current.png'),
+      path: resolveContainedPath(base, results, 'item-usage-current.png'),
       animations: 'disabled',
       timeout: 15000,
     });
@@ -190,7 +191,7 @@ async function stock(target = page) {
     assert.deepEqual(errors, []);
     checks.push('冷重启保留用途和完成状态，全部合成存档字节保持');
     fs.writeFileSync(
-      path.join(results, 'item-usage-result.json'),
+      resolveContainedPath(base, results, 'item-usage-result.json'),
       JSON.stringify(
         {
           status: 'PASS',
@@ -207,12 +208,12 @@ async function stock(target = page) {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (error) {
     fs.writeFileSync(
-      path.join(results, 'item-usage-result.json'),
+      resolveContainedPath(base, results, 'item-usage-result.json'),
       JSON.stringify({ status: 'FAIL', checks, errors, data, error: error.stack }, null, 2),
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(results, 'item-usage-failure.png'), timeout: 15000 })
+        .screenshot({ path: resolveContainedPath(base, results, 'item-usage-failure.png'), timeout: 15000 })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;

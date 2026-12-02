@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 // Actual assistant source/packaged Electron, isolated synthetic saves only.
 // Only the exact candidate assistant EXE may override source Electron.
@@ -27,11 +28,11 @@ if (
   throw Error('只接受本候选打包的逸剑手札.exe作为UI测试目标');
 const executionMode = override ? 'packaged-assistant' : 'source-electron';
 const executable = override ? expectedExecutable : require('electron');
-const data = path.join(base, '.test-data', 'session-journey-ui-' + Date.now());
+const data = resolveContainedPath(base, '.test-data', 'session-journey-ui-' + Date.now());
 const userData = path.join(data, 'userdata');
 const source = path.join(data, 'synthetic-SaveGames');
 const saveFile = path.join(source, '0.sav');
-const resultDir = path.join(base, 'test-results');
+const resultDir = resolveContainedPath(base, 'test-results');
 fs.mkdirSync(source, { recursive: true });
 fs.mkdirSync(resultDir, { recursive: true });
 function save(step) {
@@ -157,14 +158,14 @@ async function expandUndo() {
     await nav('home');
     assert.match(await page.locator('[data-home-itinerary-next="' + q.id + '"]').innerText(), /场景待核定/);
     await page.screenshot({
-      path: path.join(resultDir, 'session-scene-pending-home.png'),
+      path: resolveContainedPath(base, resultDir, 'session-scene-pending-home.png'),
       animations: 'disabled',
     });
     await compact();
     await next(companion, q.id);
     assert.match(await companion.locator('[data-itinerary-next="' + q.id + '"]').innerText(), /场景待核定/);
     await companion.screenshot({
-      path: path.join(resultDir, 'session-scene-pending-compact.png'),
+      path: resolveContainedPath(base, resultDir, 'session-scene-pending-compact.png'),
       animations: 'disabled',
     });
     await app.close();
@@ -202,7 +203,7 @@ async function expandUndo() {
     await page.locator('[data-itinerary] [data-action="journey-itinerary-status"][data-id="active"]').click();
     await next(page, b.id);
     checks.push('全部行动挑选、场景选择、去重、排序、默认名称与开始已持久化');
-    await page.screenshot({ path: path.join(resultDir, 'session-journey-main.png'), fullPage: true });
+    await page.screenshot({ path: resolveContainedPath(base, resultDir, 'session-journey-main.png'), fullPage: true });
 
     await nav('home');
     await page.locator('[data-home-itinerary-next="' + b.id + '"]').waitFor();
@@ -226,7 +227,7 @@ async function expandUndo() {
       'expanded personal next action must be reachable in the minimum main-window viewport',
     );
     visibility.push({ target: 'home', viewport: homeViewport, nextBounds: homeNextBounds });
-    await page.screenshot({ path: path.join(resultDir, 'session-journey-home.png') });
+    await page.screenshot({ path: resolveContainedPath(base, resultDir, 'session-journey-home.png') });
     await page.locator('[data-home-itinerary-next] [data-action="journey-itinerary-handle"]').click();
     await page.locator('[data-home-itinerary-next="' + a.id + '"]').waitFor();
     await nav('journey');
@@ -255,7 +256,7 @@ async function expandUndo() {
       'expanded personal next action must be reachable in the small-window viewport',
     );
     visibility.push({ viewport, nextBounds });
-    await companion.screenshot({ path: path.join(resultDir, 'session-journey-companion-first-screen.png') });
+    await companion.screenshot({ path: resolveContainedPath(base, resultDir, 'session-journey-companion-first-screen.png') });
     await companion.locator('[data-itinerary-next] [data-action="journey-itinerary-handle"]').click();
     await next(companion, a.id);
     await next(page, a.id);
@@ -281,7 +282,7 @@ async function expandUndo() {
     assert.equal(both.itinerary.steps.find((s) => s.actionId === a.id).skipped, true);
     checks.push('小窗与主页面共享当前项；个人处理推进，本次跳过不改变全量待办，两种状态可独立撤回');
     await companion.screenshot({
-      path: path.join(resultDir, 'session-journey-companion.png'),
+      path: resolveContainedPath(base, resultDir, 'session-journey-companion.png'),
       fullPage: true,
     });
 
@@ -373,7 +374,7 @@ async function expandUndo() {
     checks.push('结束/继续及精确场景在冷重启保留；周目切换与小窗恢复独立队列；应用未改合成游戏文件');
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(resultDir, 'session-journey-ui-result.json'),
+      resolveContainedPath(base, resultDir, 'session-journey-ui-result.json'),
       JSON.stringify(
         { status: 'PASS', executionMode, executable, checks, data, expectedHash, visibility, errors },
         null,
@@ -383,7 +384,7 @@ async function expandUndo() {
     console.log(JSON.stringify({ status: 'PASS', executionMode, executable, checks, data }, null, 2));
   } catch (error) {
     fs.writeFileSync(
-      path.join(resultDir, 'session-journey-ui-result.json'),
+      resolveContainedPath(base, resultDir, 'session-journey-ui-result.json'),
       JSON.stringify(
         { status: 'FAIL', executionMode, executable, checks, data, error: error.stack, errors },
         null,
@@ -392,7 +393,7 @@ async function expandUndo() {
     );
     if (page && !page.isClosed())
       await page
-        .screenshot({ path: path.join(resultDir, 'session-journey-failure.png'), fullPage: true })
+        .screenshot({ path: resolveContainedPath(base, resultDir, 'session-journey-failure.png'), fullPage: true })
         .catch(() => {});
     console.error(error.stack);
     process.exitCode = 1;

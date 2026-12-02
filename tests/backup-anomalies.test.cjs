@@ -14,10 +14,11 @@ const care = require('../src/core/backup-care.cjs');
 const { validBackupId, recordProtectionExportResult } = require('../src/core/backup-anomalies.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('./fixtures.cjs');
-function machine() {
+function machine(t) {
   const parent = process.env.YIJIAN_ANOMALY_TEST_ROOT || os.tmpdir();
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'yijian-backup-anomaly-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dataRoot = path.join(root, 'data'),
     source = path.join(root, 'synthetic-SaveGames');
   fs.mkdirSync(source, { recursive: true });
@@ -36,8 +37,8 @@ const unchanged = (m) => {
     fs.readFileSync(path.join(m.source, '1.sav')),
   );
 };
-test('truncated metadata stays visible without trusted fields; unsafe actions fail and originals remain', async () => {
-  const m = machine();
+test('truncated metadata stays visible without trusted fields; unsafe actions fail and originals remain', async (t) => {
+  const m = machine(t);
   const good = path.join(m.root, 'good.yijian-protection');
   await complete.exportComplete({ ...m, file: good, recordResult: true });
   assert.equal(complete.readProtectionExportResult(m.dataRoot).status, 'success');
@@ -97,8 +98,8 @@ test('truncated metadata stays visible without trusted fields; unsafe actions fa
   );
   unchanged(m);
 });
-test('missing and illegal manifests remain anomalies; quarantine, staging, unrelated folders and links are excluded', async () => {
-  const m = machine();
+test('missing and illegal manifests remain anomalies; quarantine, staging, unrelated folders and links are excluded', async (t) => {
+  const m = machine(t);
   fs.unlinkSync(path.join(m.dir, 'manifest.json'));
   assert.equal(m.saves.anomalies()[0].reasonCode, 'BACKUP_MANIFEST_MISSING');
   fs.writeFileSync(
@@ -140,8 +141,8 @@ test('missing and illegal manifests remain anomalies; quarantine, staging, unrel
   );
   assert.equal(fs.existsSync(bad), false);
 });
-test('record IO failures block publication; a second IO failure reports the original backup error too', async () => {
-  const blocked = machine();
+test('record IO failures block publication; a second IO failure reports the original backup error too', async (t) => {
+  const blocked = machine(t);
   fs.mkdirSync(resultFile(blocked));
   const output = path.join(blocked.root, 'must-not-publish.yijian-protection');
   await assert.rejects(
@@ -149,7 +150,7 @@ test('record IO failures block publication; a second IO failure reports the orig
     (error) => error.code === 'EXPORT_RESULT_WRITE_FAILED' && error.published === false,
   );
   assert.equal(fs.existsSync(output), false);
-  const m = machine(),
+  const m = machine(t),
     target = path.join(m.root, 'failed-and-unrecorded.yijian-protection');
   fs.writeFileSync(path.join(m.dir, 'manifest.json'), '{');
   const original = fsp.open;
@@ -183,8 +184,8 @@ test('record IO failures block publication; a second IO failure reports the orig
   assert.ok(complete.readProtectionExportResult(m.dataRoot).message.includes('未能确认完成'));
   unchanged(m);
 });
-test('result reader never falls back to an old success; directory-only opening does not bless bad metadata', () => {
-  const m = machine();
+test('result reader never falls back to an old success; directory-only opening does not bless bad metadata', (t) => {
+  const m = machine(t);
   recordProtectionExportResult(m.dataRoot, {
     status: 'success',
     file: path.join(m.root, 'old'),
@@ -202,8 +203,8 @@ test('result reader never falls back to an old success; directory-only opening d
   assert.equal(m.saves.directory(m.backup.id), m.dir);
   assert.throws(() => m.saves.verify(m.backup.id), /清单/);
 });
-test('explicitly confirmed historical omission remains a successful export result', async () => {
-  const m = machine(),
+test('explicitly confirmed historical omission remains a successful export result', async (t) => {
+  const m = machine(t),
     original = path.join(m.root, 'history-original.yijian-protection');
   const exported = await complete.exportComplete({ ...m, file: original, recordResult: true });
   const imported = await m.archives.import(original, exported.packageHash);
@@ -233,8 +234,8 @@ test('explicitly confirmed historical omission remains a successful export resul
   assert.ok(recent.message.includes('经确认未包含 1 份异常历史档案'));
   assert.ok(fs.existsSync(output));
 });
-test('post-publication record failure truthfully reports the existing verified package', async () => {
-  const m = machine(),
+test('post-publication record failure truthfully reports the existing verified package', async (t) => {
+  const m = machine(t),
     output = path.join(m.root, 'published-result-io-failed.yijian-protection');
   const originalRename = fs.renameSync;
   fs.renameSync = function (from, to) {
@@ -260,8 +261,8 @@ test('post-publication record failure truthfully reports the existing verified p
   assert.equal(preview.backups[0].id, m.backup.id);
   assert.equal(complete.readProtectionExportResult(m.dataRoot).status, 'running');
 });
-test('diagnostic persistence cannot write inside the configured game-save source', async () => {
-  const m = machine(),
+test('diagnostic persistence cannot write inside the configured game-save source', async (t) => {
+  const m = machine(t),
     output = path.join(m.root, 'source-overlap.yijian-protection');
   const before = fs.readdirSync(m.source);
   await assert.rejects(

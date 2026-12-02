@@ -1,18 +1,12 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const game = require('../src/data/game-index.json');
 const world = require('../src/data/world-index.json');
 const { resourceBudget } = require('../src/core/resource-budget.cjs');
-const load = (name) =>
-  import(
-    'data:text/javascript;base64,' +
-      fs.readFileSync(path.join(__dirname, '../src/renderer', name)).toString('base64')
-  );
-const projection = load('item-usage.js');
-const rendering = load('item-usage-views.js');
+const projection = loadRenderer('item-usage.js');
+const rendering = loadRenderer('item-usage-views.js');
 const stamp = '2026-10-09T00:00:00.000Z';
 const quest = world.quests[0];
 const person = game.entries.find((entry) => entry.kind === '人物');

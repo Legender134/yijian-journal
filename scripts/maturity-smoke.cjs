@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -15,7 +16,7 @@ const { ProtectionArchives } = require(path.join(base, 'src/core/protection-arch
 const { syntheticSave } = require(path.join(base, 'tests/fixtures.cjs'));
 const catalog = require(path.join(base, 'src/data/catalog.cjs'));
 const game = require(path.join(base, 'src/data/game-index.json'));
-const data = path.join(base, '.test-data', 'maturity-ui-' + Date.now()),
+const data = resolveContainedPath(base, '.test-data', 'maturity-ui-' + Date.now()),
   oldData = path.join(data, '旧机器资料'),
   currentData = path.join(data, '新机器资料');
 const oldGame = path.join(data, '旧合成游戏目录'),
@@ -87,7 +88,7 @@ store.mutate({ type: 'craft-set', id: 'fusion-1002', quantity: 3 });
 const before = hash(path.join(currentGame, '1.sav')),
   oldHash = hash(path.join(oldGame, '1.sav'));
 assert.notEqual(before, oldHash);
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 const checks = [],
   errors = [];
 let app, pid;
@@ -491,7 +492,7 @@ async function multiPlanFlow(page) {
     assert.deepEqual(errors, []);
     assert.equal(await restarted.locator('.toast.error').count(), 0);
     fs.writeFileSync(
-      path.join(base, 'test-results', 'maturity-flows-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'maturity-flows-ui-result.json'),
       JSON.stringify(
         { status: 'PASS', data, checks, errors, pid, foreign, at: new Date().toISOString() },
         null,
@@ -501,7 +502,7 @@ async function multiPlanFlow(page) {
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (e) {
     fs.writeFileSync(
-      path.join(base, 'test-results', 'maturity-flows-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'maturity-flows-ui-result.json'),
       JSON.stringify(
         { status: 'FAIL', data, checks, errors, error: e.stack, pid, at: new Date().toISOString() },
         null,

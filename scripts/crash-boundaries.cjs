@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 // Process-exit fault injection against synthetic files only. This checks process
 // interruption, not physical power-loss behavior of the disk/controller.
 const fs = require('node:fs'),
@@ -10,8 +11,8 @@ const base = path.resolve(__dirname, '..');
 
 if (process.argv[2] === '--child') {
   const [folder, snapshot, pointText, moment] = process.argv.slice(3);
-  const fixtureRoot = path.resolve(folder);
-  if (!fixtureRoot.startsWith(path.join(base, '.test-data', 'crash-boundaries-')))
+  const fixtureRoot = resolveContainedPath(base, path.resolve(folder));
+  if (!fixtureRoot.startsWith(resolveContainedPath(base, '.test-data', 'crash-boundaries-')))
     throw Error('Non-test target refused');
   const saves = new Saves(path.join(fixtureRoot, 'backups'));
   const point = Number(pointText),
@@ -41,7 +42,8 @@ if (process.argv[2] === '--child') {
   saves.restore(snapshot, path.join(fixtureRoot, 'SaveGames'));
   console.log(JSON.stringify(operations));
 } else {
-  const suite = fs.mkdtempSync(path.join(base, '.test-data', 'crash-boundaries-'));
+  for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+  const suite = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'crash-boundaries-'));
   const report = {
     startedAt: new Date().toISOString(),
     suite,
@@ -136,7 +138,7 @@ if (process.argv[2] === '--child') {
   } finally {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(
-      path.join(base, 'test-results', 'crash-boundaries-report.json'),
+      resolveContainedPath(base, 'test-results', 'crash-boundaries-report.json'),
       JSON.stringify(report, null, 2),
     );
   }

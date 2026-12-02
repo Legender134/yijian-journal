@@ -10,13 +10,14 @@ const migration = require('../src/core/migration.cjs');
 const collection = require('../src/core/protection-collection.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
-function fixture() {
+function fixture(t) {
   const parent =
     process.env.YIJIAN_STARTUP_RECOVERY_TMPDIR ||
     path.join(__dirname, '..', '.test-data', 'startup-recovery-fixtures');
   fs.mkdirSync(parent, { recursive: true });
-  const root = fs.mkdtempSync(path.join(parent, 'synthetic-')),
-    data = path.join(root, 'userdata');
+  const root = fs.mkdtempSync(path.join(parent, 'synthetic-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = path.join(root, 'userdata');
   fs.mkdirSync(data);
   fs.writeFileSync(path.join(data, 'journal.json'), 'synthetic damaged current\n');
   fs.writeFileSync(path.join(data, 'journal.json.previous'), '{ synthetic damaged previous }');
@@ -50,8 +51,8 @@ async function protection(f, suffix = 'one') {
   await migration.exportProtection({ dataRoot: source, file });
   return file;
 }
-test('both broken copies reach an explicit recovery error without replacing or copying either original', () => {
-  const f = fixture();
+test('both broken copies reach an explicit recovery error without replacing or copying either original', (t) => {
+  const f = fixture(t);
   assert.throws(
     () => new Store(f.data, catalog),
     (error) => error.code === 'JOURNAL_RECOVERY_REQUIRED',
@@ -62,8 +63,8 @@ test('both broken copies reach an explicit recovery error without replacing or c
   assert.match(recovery.status().message, /尚未替换/);
   unchanged(f);
 });
-test('a missing current file with a damaged previous copy cannot silently start a new journal', async () => {
-  const f = fixture(),
+test('a missing current file with a damaged previous copy cannot silently start a new journal', async (t) => {
+  const f = fixture(t),
     missingData = path.join(f.root, 'missing-current-userdata');
   fs.mkdirSync(missingData);
   fs.writeFileSync(path.join(missingData, 'journal.json.previous'), 'synthetic damaged previous only');
@@ -77,8 +78,8 @@ test('a missing current file with a damaged previous copy cannot silently start 
   await recovery.confirm(preview.token);
   assert.equal(new Store(missingData, catalog).get().profiles[0].notes, '完整笔记不会丢失');
 });
-test('valid JSON previews then recovers only local notes with verified copies of both damaged originals', async () => {
-  const f = fixture(),
+test('valid JSON previews then recovers only local notes with verified copies of both damaged originals', async (t) => {
+  const f = fixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   const preview = await recovery.preview('json', f.file);
   assert.equal(preview.profiles[0].name, '恢复验收周目');
@@ -104,8 +105,8 @@ test('valid JSON previews then recovers only local notes with verified copies of
   assert.deepEqual(isolation(f.data), gate);
   await assert.rejects(recovery.confirm(preview.token), /失效/);
 });
-test('wrong JSON, semantically invalid journal and invalid package are refused without default data', async () => {
-  const f = fixture(),
+test('wrong JSON, semantically invalid journal and invalid package are refused without default data', async (t) => {
+  const f = fixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   for (const value of [
     '{',
@@ -121,8 +122,8 @@ test('wrong JSON, semantically invalid journal and invalid package are refused w
   assert.equal(fs.existsSync(path.join(f.data, MARKER)), false);
 });
 
-test('older exports without display fields recover with current display defaults', async () => {
-  const f = fixture();
+test('older exports without display fields recover with current display defaults', async (t) => {
+  const f = fixture(t);
   for (const key of ['readingScale', 'compactOpacity', 'companionPosition']) delete f.incoming.settings[key];
   fs.writeFileSync(f.file, JSON.stringify(f.incoming));
   const recovery = new StartupRecovery(f.data, catalog),
@@ -135,13 +136,13 @@ test('older exports without display fields recover with current display defaults
   assert.equal(restored.settings.companionEnabled, false);
 });
 
-test('invalid display preferences cannot enter JSON recovery or protection archives', async () => {
+test('invalid display preferences cannot enter JSON recovery or protection archives', async (t) => {
   for (const [key, value] of [
     ['readingScale', 900],
     ['compactOpacity', 0.1],
     ['companionPosition', 'external'],
   ]) {
-    const f = fixture(),
+    const f = fixture(t),
       recovery = new StartupRecovery(f.data, catalog);
     f.incoming.settings[key] = value;
     fs.writeFileSync(f.file, JSON.stringify(f.incoming));
@@ -151,8 +152,8 @@ test('invalid display preferences cannot enter JSON recovery or protection archi
     assert.equal(fs.existsSync(path.join(f.data, MARKER)), false);
   }
 });
-test('source changed after preview or local originals changed block replacement', async () => {
-  const f = fixture(),
+test('source changed after preview or local originals changed block replacement', async (t) => {
+  const f = fixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   const preview = await recovery.preview('json', f.file);
   f.incoming.profiles[0].notes = 'changed export';
@@ -164,9 +165,9 @@ test('source changed after preview or local originals changed block replacement'
   await assert.rejects(recovery.confirm(fresh.token), /本机原件/);
   assert.equal(fs.readFileSync(path.join(f.data, 'journal.json'), 'utf8'), 'new local bytes');
 });
-test('protection-copy failure and atomic persistence failure preserve both originals and allow retry', async () => {
+test('protection-copy failure and atomic persistence failure preserve both originals and allow retry', async (t) => {
   for (const phase of ['receipt', 'marker', 'journal']) {
-    const f = fixture();
+    const f = fixture(t);
     let fail = true;
     const recovery = new StartupRecovery(f.data, catalog, {
       write: (file, value, preserve) => {
@@ -190,9 +191,9 @@ test('protection-copy failure and atomic persistence failure preserve both origi
     assert.equal(new Store(f.data, catalog).get().profiles[0].notes, '完整笔记不会丢失');
   }
 });
-test('actual copy failure and journal rename failure leave both damaged bytes exact, then retry succeeds', async () => {
+test('actual copy failure and journal rename failure leave both damaged bytes exact, then retry succeeds', async (t) => {
   for (const phase of ['copy', 'rename']) {
-    const f = fixture(),
+    const f = fixture(t),
       recovery = new StartupRecovery(f.data, catalog),
       preview = await recovery.preview('json', f.file);
     const original = phase === 'copy' ? fs.copyFileSync : fs.renameSync;
@@ -219,8 +220,8 @@ test('actual copy failure and journal rename failure leave both damaged bytes ex
     assert.equal(new Store(f.data, catalog).get().profiles[0].notes, '完整笔记不会丢失');
   }
 });
-test('full collection validates all components but restores only its current journal', async () => {
-  const f = fixture(),
+test('full collection validates all components but restores only its current journal', async (t) => {
+  const f = fixture(t),
     current = await protection(f),
     recovery = new StartupRecovery(f.data, catalog);
   f.incoming.profiles[0].notes = 'historical other notes';
@@ -239,8 +240,8 @@ test('full collection validates all components but restores only its current jou
   assert.equal(new Store(f.data, catalog).get().profiles[0].notes, '完整笔记不会丢失');
   assert.equal(fs.existsSync(path.join(f.data, 'protection-history')), false);
 });
-test('complete volume directory is verified, missing or changed parts rejected', async () => {
-  const f = fixture(),
+test('complete volume directory is verified, missing or changed parts rejected', async (t) => {
+  const f = fixture(t),
     source = await protection(f),
     directory = path.join(f.root, 'volumes');
   fs.mkdirSync(directory);
@@ -267,7 +268,7 @@ test('complete volume directory is verified, missing or changed parts rejected',
   assert.equal(new Store(f.data, catalog).get().profiles[0].notes, '完整笔记不会丢失');
 });
 test('linked source, linked previous and linked ancestor never write an external target', async (t) => {
-  const f = fixture(),
+  const f = fixture(t),
     external = path.join(f.root, 'external.json');
   fs.writeFileSync(external, 'unrelated synthetic bytes');
   const linked = path.join(f.root, 'linked.json');
@@ -306,9 +307,9 @@ test('recovery preload exposes no ordinary business or path-bearing IPC', () => 
   assert.match(recoveryError(Error('Unsupported protection package')), /未通过完整校验/);
   assert.match(recoveryError(Object.assign(Error('disk'), { code: 'ENOSPC' })), /磁盘空间/);
 });
-test('persisted recovery gate prevents automatic save discovery before and after a journal restart', async () => {
+test('persisted recovery gate prevents automatic save discovery before and after a journal restart', async (t) => {
   const vm = require('node:vm'),
-    f = fixture(),
+    f = fixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   const preview = await recovery.preview('json', f.file);
   await recovery.confirm(preview.token);
@@ -339,13 +340,14 @@ test('persisted recovery gate prevents automatic save discovery before and after
     assert.equal(context.store.get().settings.savePath, '');
   }
 });
-function newJournalFixture() {
+function newJournalFixture(t) {
   const parent =
     process.env.YIJIAN_STARTUP_RECOVERY_TMPDIR ||
     path.join(__dirname, '..', '.test-data', 'startup-recovery-fixtures');
   fs.mkdirSync(parent, { recursive: true });
-  const root = fs.mkdtempSync(path.join(parent, 'synthetic-no-export-')),
-    data = path.join(root, 'userdata');
+  const root = fs.mkdtempSync(path.join(parent, 'synthetic-no-export-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const data = path.join(root, 'userdata');
   fs.mkdirSync(data);
   fs.writeFileSync(path.join(data, 'journal.json'), 'no-export synthetic broken current');
   fs.writeFileSync(path.join(data, 'journal.json.previous'), 'no-export synthetic broken previous');
@@ -360,8 +362,8 @@ function newJournalFixture() {
   });
   return { root, data, untouched, before: originalBytes(data) };
 }
-test('new-journal preparation is only an empty preview, can be canceled and does not require an export', async () => {
-  const f = newJournalFixture(),
+test('new-journal preparation is only an empty preview, can be canceled and does not require an export', async (t) => {
+  const f = newJournalFixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   const beforeNames = fs.readdirSync(f.data),
     preview = await recovery.prepareNew();
@@ -379,8 +381,8 @@ test('new-journal preparation is only an empty preview, can be canceled and does
   await assert.rejects(recovery.confirm('not-the-preview-token'), /失效/);
   unchanged(f);
 });
-test('explicit new-journal confirmation preserves all originals, creates offline state and rejects duplicate/stale tokens', async () => {
-  const f = newJournalFixture(),
+test('explicit new-journal confirmation preserves all originals, creates offline state and rejects duplicate/stale tokens', async (t) => {
+  const f = newJournalFixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   const stale = await recovery.prepareNew(),
     preview = await recovery.prepareNew();
@@ -410,8 +412,8 @@ test('explicit new-journal confirmation preserves all originals, creates offline
   assert.deepEqual(isolation(f.data), gate);
   assert.equal(JSON.parse(fs.readFileSync(path.join(result.retainedDirectory, 'receipt.json'))).mode, 'new');
 });
-test('new-journal confirmation blocks a changed original before protection or replacement', async () => {
-  const f = newJournalFixture(),
+test('new-journal confirmation blocks a changed original before protection or replacement', async (t) => {
+  const f = newJournalFixture(t),
     recovery = new StartupRecovery(f.data, catalog),
     preview = await recovery.prepareNew();
   fs.writeFileSync(path.join(f.data, 'journal.json.previous'), 'external synthetic change');
@@ -424,9 +426,9 @@ test('new-journal confirmation blocks a changed original before protection or re
   assert.equal(fs.existsSync(path.join(f.data, MARKER)), false);
   assert.equal(fs.readdirSync(f.data).filter((name) => name.startsWith('journal-recovery-')).length, 0);
 });
-test('new-journal copy, marker write and actual atomic rename failures preserve broken bytes and remain retryable', async () => {
+test('new-journal copy, marker write and actual atomic rename failures preserve broken bytes and remain retryable', async (t) => {
   for (const phase of ['copy', 'marker', 'rename']) {
-    const f = newJournalFixture();
+    const f = newJournalFixture(t);
     let fail = phase === 'marker';
     const recovery = new StartupRecovery(f.data, catalog, {
         write: (file, value, preserve) => {

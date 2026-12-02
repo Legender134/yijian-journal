@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, openJournalFilters, revealJournalAction } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -11,13 +12,13 @@ const { syntheticSave } = require('../tests/fixtures.cjs'),
   catalog = require('../src/data/catalog.cjs');
 const complete = require('../src/core/complete-migration.cjs'),
   { ProtectionArchives } = require('../src/core/protection-archives.cjs');
-const data = path.join(base, '.test-data', 'journal-ui-' + Date.now()),
+const data = resolveContainedPath(base, '.test-data', 'journal-ui-' + Date.now()),
   userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames');
 const exported = path.join(data, '江湖记录备份.json'),
   protection = path.join(data, '完整保护.yijian-protection');
 fs.mkdirSync(source, { recursive: true });
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 fs.writeFileSync(
   path.join(source, '1.sav'),
   syntheticSave({ full: true, seconds: 9000, quests: [{ id: 5200, step: 1 }], inventory: [] }),
@@ -234,7 +235,7 @@ async function nav(page, id) {
         for (const id of [5230, 9010, 9011]) assert(referenceKeys.includes('quest:quest-' + id));
         checks.push('同名不同地点目标与三个莫问授剑任务在候选、已选及按钮可访问名称中可辨认，关联值仍为原ID');
         await page.locator('#journal-snapshot').selectOption('selected');
-        await page.screenshot({ path: path.join(base, 'test-results', 'journal-editor.png') });
+        await page.screenshot({ path: resolveContainedPath(base, 'test-results', 'journal-editor.png') });
       }
       await page.locator('[data-action="journal-entry-save"]').click();
       await until(page, (p) => p.journalEntries?.filter((e) => e.kind === 'manual').length === i + 1);
@@ -413,13 +414,13 @@ async function nav(page, id) {
     assert.equal(restarted.notes, '旧版随手记，不能覆盖或拆散。');
     assert.deepEqual(errors, []);
     fs.writeFileSync(
-      path.join(base, 'test-results', 'journal-flows-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'journal-flows-ui-result.json'),
       JSON.stringify({ status: 'PASS', checks, data, errors }, null, 2),
     );
     console.log(JSON.stringify({ status: 'PASS', checks, data }));
   } catch (e) {
     fs.writeFileSync(
-      path.join(base, 'test-results', 'journal-flows-ui-result.json'),
+      resolveContainedPath(base, 'test-results', 'journal-flows-ui-result.json'),
       JSON.stringify({ status: 'FAIL', checks, data, errors, error: e.stack }, null, 2),
     );
     console.error(e);

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -6,7 +7,7 @@ const fs = require('node:fs'),
 const { _electron: electron } = require('playwright');
 const { Store } = require('../src/core/store.cjs');
 const base = path.resolve(__dirname, '..'),
-  evidence = process.env.YIJIAN_KEYBOARD_EVIDENCE || path.join(base, '.test-data');
+  evidence = process.env.YIJIAN_KEYBOARD_EVIDENCE || resolveContainedPath(base, '.test-data');
 fs.mkdirSync(evidence, { recursive: true });
 const data = fs.mkdtempSync(path.join(evidence, 'keyboard-')),
   userdata = path.join(data, 'userdata'),
@@ -701,7 +702,7 @@ async function allPersonal(win) {
   } finally {
     const reportFile = process.env.YIJIAN_KEYBOARD_EVIDENCE
       ? path.join(data, 'keyboard-offline-report.json')
-      : path.join(base, 'test-results', 'keyboard-offline-report.json');
+      : resolveContainedPath(base, 'test-results', 'keyboard-offline-report.json');
     fs.mkdirSync(path.dirname(reportFile), { recursive: true });
     fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
     if (app) await app.close();

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict');
@@ -6,7 +7,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { GameWindow } = require('../src/core/game-window.cjs');
 const { build } = require('./build-window-helper.cjs');
 const base = path.resolve(__dirname, '..'),
-  folder = path.join(base, '.test-data', `window-helper-${Date.now()}`);
+  folder = resolveContainedPath(base, '.test-data', `window-helper-${Date.now()}`);
 fs.mkdirSync(folder, { recursive: true });
 const source = path.join(folder, 'Fixture.cs'),
   executable = path.join(folder, 'Fixture.exe');
@@ -101,9 +102,9 @@ function waitFor(emitter, event, predicate, ms = 5000) {
     exact.dispose();
     await exited;
     assert.equal(exact.state, null);
-    fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+    fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
     fs.writeFileSync(
-      path.join(base, 'test-results', 'window-helper-smoke.json'),
+      resolveContainedPath(base, 'test-results', 'window-helper-smoke.json'),
       JSON.stringify(
         {
           passed: true,

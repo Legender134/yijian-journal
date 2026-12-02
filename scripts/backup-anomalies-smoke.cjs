@@ -3,8 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { resolveRepoRoot, resolveElectronDist, createSmokeRun } = require('./smoke-paths.cjs');
 const { Store } = require('../src/core/store.cjs');
 const { Saves } = require('../src/core/saves.cjs');
 const complete = require('../src/core/complete-migration.cjs');
@@ -12,14 +11,12 @@ const migration = require('../src/core/migration.cjs');
 const { ProtectionArchives } = require('../src/core/protection-archives.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
-const base = path.resolve(__dirname, '..');
-const evidenceRoot =
-  process.env.YIJIAN_ANOMALY_EVIDENCE || path.resolve(base, '..', 'implementation-bad-backup');
-const run = path.join(evidenceRoot, 'ui-' + Date.now() + '-' + crypto.randomUUID());
+const base = resolveRepoRoot(__dirname);
+const run = createSmokeRun(base, ['implementation-bad-backup'], 'ui-', process.env.YIJIAN_ANOMALY_EVIDENCE);
+const { _electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const dataRoot = path.join(run, 'userdata'),
   source = path.join(run, 'synthetic-SaveGames');
 fs.mkdirSync(source, { recursive: true });
-fs.mkdirSync(path.join(run, 'temp'), { recursive: true });
 fs.writeFileSync(path.join(source, '1.sav'), syntheticSave({ full: true, seconds: 47 }));
 const store = new Store(dataRoot, catalog);
 store.setPath('savePath', source);
@@ -43,18 +40,12 @@ function nativeElectron() {
     assert.ok(fs.existsSync(executable), 'requested packaged executable must exist');
     return executable;
   }
-  for (let directory = base; ; directory = path.dirname(directory)) {
-    const executable = path.join(directory, 'node_modules', 'electron', 'dist', 'electron.exe');
-    if (fs.existsSync(executable)) return executable;
-    if (path.dirname(directory) === directory) throw Error('Windows Electron runtime unavailable');
-  }
+  return path.join(resolveElectronDist(base, 'electron.exe'), 'electron.exe');
 }
 async function launch({ activeDataRoot = dataRoot, output = failedPackage } = {}) {
   const env = {
     ...process.env,
     YIJIAN_TEST_DATA: activeDataRoot,
-    TEMP: path.join(run, 'temp'),
-    TMP: path.join(run, 'temp'),
   };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.YIJIAN_TEST_HIDDEN;

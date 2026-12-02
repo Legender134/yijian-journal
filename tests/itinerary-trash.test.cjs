@@ -1,8 +1,7 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test'),
-  assert = require('node:assert/strict'),
-  fs = require('node:fs'),
-  path = require('node:path');
+  assert = require('node:assert/strict');
 const { applyJourneyTrashCommand, validateJourneyTrash } = require('../src/core/journey-trash.cjs');
 const { emptyJourneyState, validateItinerary } = require('../src/core/journey-state.cjs');
 const clone = (value) => structuredClone(value);
@@ -264,10 +263,7 @@ test('invalid generated time and archive IDs preserve original/current itinerary
 });
 
 test('current and read-only itinerary previews show full order, precise scene, skip state and escaped source content', async () => {
-  const code = fs.readFileSync(path.join(__dirname, '../src/renderer/journey-trash-views.js'), 'utf8');
-  const { createJourneyTrashViews } = await import(
-    'data:text/javascript;base64,' + Buffer.from(code).toString('base64')
-  );
+  const { createJourneyTrashViews } = await loadRenderer('journey-trash-views.js');
   const esc = (s) =>
     String(s)
       .replaceAll('&', '&amp;')
@@ -275,11 +271,7 @@ test('current and read-only itinerary previews show full order, precise scene, s
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;');
   const views = createJourneyTrashViews({
-    placeLabel: (
-      await import(
-        require('node:url').pathToFileURL(path.join(__dirname, '../src/renderer/place-picker.js')).href
-      )
-    ).placeChoiceLabel,
+    placeLabel: (await loadRenderer('place-picker.js')).placeChoiceLabel,
     esc,
     when: (t) => t,
     act: (action, label, cls, id) => `<button data-action="${action}" data-id="${esc(id)}">${label}</button>`,

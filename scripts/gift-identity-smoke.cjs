@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -10,11 +11,11 @@ const catalog = require('../src/data/catalog.cjs');
 const complete = require('../src/core/complete-migration.cjs');
 const { ProtectionArchives } = require('../src/core/protection-archives.cjs');
 const base = path.resolve(__dirname, '..'),
-  data = path.join(base, '.test-data', 'gift-identity-ui-' + Date.now());
+  data = resolveContainedPath(base, '.test-data', 'gift-identity-ui-' + Date.now());
 const userData = path.join(data, 'userdata'),
   source = path.join(data, 'synthetic-SaveGames');
 fs.mkdirSync(source, { recursive: true });
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 const saveFile = path.join(source, '0.sav');
 fs.writeFileSync(
   saveFile,
@@ -489,7 +490,7 @@ async function expand(selector) {
     const result = { status: errors.length ? 'FAIL' : 'PASS', checks, errors, data };
     fs.writeFileSync(path.join(data, 'report.json'), JSON.stringify(result, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results/gift-identity-ui-result.json'),
+      resolveContainedPath(base, 'test-results/gift-identity-ui-result.json'),
       JSON.stringify(result, null, 2),
     );
     console.log(JSON.stringify(result));

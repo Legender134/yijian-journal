@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, chooseCodexKind, openTimelineEditor } = require('./ui-smoke-actions.cjs');
 // Synthetic-only user workflows. Never launches, attaches to, or commands the real game.
 const fs = require('node:fs'),
@@ -12,8 +13,9 @@ const { Store } = require('../src/core/store.cjs'),
 const { syntheticSave } = require('../tests/fixtures.cjs'),
   catalog = require('../src/data/catalog.cjs'),
   index = require('../src/core/game-data.cjs').encyclopedia();
-const base = path.resolve(__dirname, '..'),
-  data = fs.mkdtempSync(path.join(base, '.test-data', 'usability-')),
+const base = path.resolve(__dirname, '..');
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'usability-')),
   source = path.join(data, 'SaveGames');
 fs.mkdirSync(source);
 const stock = (count = 10, quests = [{ id: 5200, step: 1 }]) =>
@@ -68,7 +70,7 @@ async function close() {
 }
 async function shot(name) {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.capturePage());
-  await win.screenshot({ path: path.join(base, 'test-results', 'usability-' + name + '.png') });
+  await win.screenshot({ path: resolveContainedPath(base, 'test-results', 'usability-' + name + '.png') });
 }
 (async () => {
   try {
@@ -383,7 +385,7 @@ async function shot(name) {
   } finally {
     if (app) await app.close().catch(() => {});
     fs.writeFileSync(
-      path.join(base, 'test-results', 'usability-' + report.version + '.json'),
+      resolveContainedPath(base, 'test-results', 'usability-' + report.version + '.json'),
       JSON.stringify(report, null, 2),
     );
     console.log(report);

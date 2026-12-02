@@ -1,4 +1,5 @@
 'use strict';
+const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,17 +13,7 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
-const moduleUrl = (name) => {
-  const source = fs
-    .readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8')
-    .replace(
-      /from '(\.\.?\/[^']+)'/g,
-      (_, dependency) =>
-        'from ' + JSON.stringify(moduleUrl(path.posix.join(path.posix.dirname(name), dependency))),
-    );
-  return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-};
-const referencesModule = import(moduleUrl('entity-references.js'));
+const referencesModule = loadRenderer('entity-references.js');
 const app = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
 const start = app.indexOf('function showDetail(');
 const end = app.indexOf('function modal(', start);

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, revealJournalAction } = require('./ui-smoke-actions.cjs');
 // Short real Electron UI acceptance; only isolated synthetic saves are used.
 const fs = require('node:fs'),
@@ -18,10 +19,10 @@ if (
   path.resolve(process.env.YIJIAN_EXECUTABLE).toLowerCase() !== executable.toLowerCase()
 )
   throw Error('只接受本候选的实际 EXE');
-const data = path.join(base, '.test-data', 'record-versions-ui-' + Date.now()),
+const data = resolveContainedPath(base, '.test-data', 'record-versions-ui-' + Date.now()),
   userData = path.join(data, 'userdata');
 const source = path.join(data, 'synthetic-SaveGames'),
-  resultDir = path.join(base, 'test-results', 'journal-revisions-' + Date.now());
+  resultDir = resolveContainedPath(base, 'test-results', 'journal-revisions-' + Date.now());
 fs.mkdirSync(source, { recursive: true });
 fs.mkdirSync(resultDir, { recursive: true });
 const saveFile = path.join(source, '1.sav');
@@ -131,7 +132,7 @@ async function mutate(command) {
       .filter({ hasText: /^记录时附加的只读存档参照$/ })
       .click();
     assert.match(await page.locator('#overlay').innerText(), new RegExp(initialHash));
-    await page.screenshot({ path: path.join(resultDir, 'version-full-preview.png') });
+    await page.screenshot({ path: resolveContainedPath(base, resultDir, 'version-full-preview.png') });
     await page.keyboard.press('Escape');
     await page.locator('[data-action="journal-revision-restore-preview"]').click();
     await page.keyboard.press('Escape');
@@ -221,7 +222,7 @@ async function mutate(command) {
     assert.equal(p.journalEntries.find((entry) => entry.id === original.id).body, '并发修改后的正文');
     assert.equal(p.journalRevisions.length, MAX_REVISIONS);
     assert(p.journalDrafts.some((draft) => draft.body === '容量满时这份编辑草稿必须保留'));
-    await page.screenshot({ path: path.join(resultDir, 'version-capacity-draft-preserved.png') });
+    await page.screenshot({ path: resolveContainedPath(base, resultDir, 'version-capacity-draft-preserved.png') });
     checks.push(
       '永久清除单版本可取消且逐条确认；JSON 包含旧版本；重启后 5000 份上限拒绝保存且保留正式正文、全部旧版本和窗口/本机草稿',
     );
@@ -232,9 +233,9 @@ async function mutate(command) {
     process.exitCode = 1;
     console.error(error);
     if (page) {
-      await page.screenshot({ path: path.join(resultDir, 'ui-failure.png') }).catch(() => {});
+      await page.screenshot({ path: resolveContainedPath(base, resultDir, 'ui-failure.png') }).catch(() => {});
       fs.writeFileSync(
-        path.join(resultDir, 'ui-failure-dom.txt'),
+        resolveContainedPath(base, resultDir, 'ui-failure-dom.txt'),
         await page
           .locator('body')
           .innerText()
@@ -252,7 +253,7 @@ async function mutate(command) {
       data,
       syntheticSaveUnchanged: sha() === initialHash,
     };
-    fs.writeFileSync(path.join(resultDir, 'ui-result.json'), JSON.stringify(report, null, 2));
+    fs.writeFileSync(resolveContainedPath(base, resultDir, 'ui-result.json'), JSON.stringify(report, null, 2));
     console.log(JSON.stringify(report));
   }
 })();

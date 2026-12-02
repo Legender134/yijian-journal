@@ -41,15 +41,16 @@ test('world projection preserves visible quest identities and distinguishes even
   );
   assert.ok(wei.skills.every((s) => index.entries.some((e) => e.id === s.id)));
 });
-function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-world-')),
-    source = path.join(root, 'SaveGames');
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-world-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, 'SaveGames');
   fs.mkdirSync(source);
   fs.writeFileSync(path.join(source, '1.sav'), syntheticSave({ full: true, money: 100 }));
   return { source, saves: new Saves(path.join(root, 'backups')) };
 }
-test('details uses fresh content even if size and modification time look unchanged, without writing sources', () => {
-  const { source, saves } = fixture(),
+test('details uses fresh content even if size and modification time look unchanged, without writing sources', (t) => {
+  const { source, saves } = fixture(t),
     file = path.join(source, '1.sav');
   assert.equal(saves.details(source, '1.sav').metadata.money, 100);
   const before = fs.statSync(file);
@@ -63,8 +64,8 @@ test('details uses fresh content even if size and modification time look unchang
   assert.equal(sha(fs.readFileSync(file)), sha(bytes));
   assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, time);
 });
-test('details refuses a source modified after reading and can retry a stable record', () => {
-  const { source, saves } = fixture(),
+test('details refuses a source modified after reading and can retry a stable record', (t) => {
+  const { source, saves } = fixture(t),
     file = path.join(source, '1.sav'),
     original = fs.readFileSync;
   let injected = false;

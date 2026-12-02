@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -7,8 +8,8 @@ const { _electron: electron } = require(
     'playwright',
 );
 const base = path.resolve(__dirname, '..');
-fs.mkdirSync(path.join(base, '.test-data'), { recursive: true });
-const data = fs.mkdtempSync(path.join(base, '.test-data', 'lifecycle-'));
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'lifecycle-'));
 const file = path.join(data, 'journal.json');
 const report = { data, checks: [], errors: [] };
 let app;
@@ -90,7 +91,7 @@ let app;
     assert.deepEqual(report.errors, []);
     report.passed = true;
     fs.writeFileSync(
-      path.join(base, 'test-results', 'lifecycle-report.json'),
+      resolveContainedPath(base, 'test-results', 'lifecycle-report.json'),
       JSON.stringify(report, null, 2),
     );
     console.log('Window and draft lifecycle PASS:', report.checks.length, 'flows');

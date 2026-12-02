@@ -667,8 +667,9 @@ test('custom goals and material tracking keep priority over automatic task hints
   assert.equal(snapshot.quests[0].name, '已接任务');
 });
 
-test('invalid overlay preferences are rejected atomically and valid settings persist', () => {
+test('invalid overlay preferences are rejected atomically and valid settings persist', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-overlay-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = new Store(dir, catalog),
     before = store.get();
   for (const value of [

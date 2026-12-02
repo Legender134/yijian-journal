@@ -26,12 +26,13 @@ const rawPlan = () => ({
   createdAt: '2026-10-08T08:00:00.000Z',
   updatedAt: '2026-10-09T08:00:00.000Z',
 });
-function setup() {
+function setup(t) {
   const parent =
     process.env.YIJIAN_CRAFT_PLAN_TRASH_TMPDIR ||
     path.join(__dirname, '..', '.test-data', 'craft-plan-trash-fixtures');
   fs.mkdirSync(parent, { recursive: true });
   const root = fs.mkdtempSync(path.join(parent, 'synthetic-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, store: new Store(path.join(root, 'source'), catalog) };
 }
 function unchanged(store, operation, pattern) {
@@ -53,8 +54,8 @@ function remove(store, plan) {
 }
 const restore = (row) => ({ type: 'journey-trash-restore', id: row.id, expectedTrash: clone(row) });
 
-test('stale full-plan confirmations reject changes to every field and preserve exact memory and file bytes', () => {
-  const { store } = setup(),
+test('stale full-plan confirmations reject changes to every field and preserve exact memory and file bytes', (t) => {
+  const { store } = setup(t),
     plan = rawPlan();
   const changes = [
     { name: '另一窗口的新名称' },
@@ -76,8 +77,8 @@ test('stale full-plan confirmations reject changes to every field and preserve e
   unchanged(store, () => remove(store, reversed), /已变化/);
 });
 
-test('single restore preserves all later content, editor ownership, history detachments and raw plan fields after restart', () => {
-  const { root, store } = setup(),
+test('single restore preserves all later content, editor ownership, history detachments and raw plan fields after restart', (t) => {
+  const { root, store } = setup(t),
     plan = withPlan(store);
   let state = store.get(),
     p = state.profiles[0];
@@ -161,8 +162,8 @@ test('single restore preserves all later content, editor ownership, history deta
   assert.deepEqual(new Store(path.join(root, 'source'), catalog).get().profiles[0].craftPlans.at(-1), plan);
 });
 
-test('restoring an unfinished reserved plan recomputes shared budget without replacing the current draft or its priority', () => {
-  const { store } = setup(),
+test('restoring an unfinished reserved plan recomputes shared budget without replacing the current draft or its priority', (t) => {
+  const { store } = setup(t),
     plan = withPlan(store, {
       ...rawPlan(),
       done: false,
@@ -200,8 +201,8 @@ test('restoring an unfinished reserved plan recomputes shared budget without rep
   assert(budget.totals['10216'] > 0);
 });
 
-test('plan and target association protection survives removal and selected restoration in either order', () => {
-  const { store } = setup();
+test('plan and target association protection survives removal and selected restoration in either order', (t) => {
+  const { store } = setup(t);
   store.mutate({
     type: 'craft-plan-save',
     name: '带目标的计划',
@@ -223,8 +224,8 @@ test('plan and target association protection survives removal and selected resto
   unchanged(store, () => remove(store, plan), /行囊目标/);
 });
 
-test('same-ID conflicts, 40-plan capacity, 5000 retained items and stale purge never overwrite or evict', () => {
-  const { store } = setup(),
+test('same-ID conflicts, 40-plan capacity, 5000 retained items and stale purge never overwrite or evict', (t) => {
+  const { store } = setup(t),
     plan = withPlan(store),
     row = remove(store, plan);
   withPlan(store, { ...plan, name: '同ID的后来内容' });
@@ -304,8 +305,8 @@ test('strict JSON and craft-plan validation refuse accessors, foreign fields and
   assert.deepEqual(legacy.craftPlans, []);
 });
 
-test('full plans travel through JSON, protection history and startup recovery with original files retained', async () => {
-  const { root, store } = setup(),
+test('full plans travel through JSON, protection history and startup recovery with original files retained', async (t) => {
+  const { root, store } = setup(t),
     plan = withPlan(store),
     row = remove(store, plan);
   const raw = fs.readFileSync(store.file),

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 // Exercise real product IPC and UI with synthetic saves and exact owned dialog paths.
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -14,7 +15,7 @@ const complete = require('../src/core/complete-migration.cjs'),
   { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.resolve(__dirname, '..'),
   evidence = path.resolve(
-    process.env.YIJIAN_EXPORT_FEEDBACK_EVIDENCE || path.join(base, '.test-data/export-target-feedback'),
+    process.env.YIJIAN_EXPORT_FEEDBACK_EVIDENCE || resolveContainedPath(base, '.test-data/export-target-feedback'),
   );
 fs.mkdirSync(evidence, { recursive: true });
 const run = fs.mkdtempSync(path.join(evidence, 'ui-')),

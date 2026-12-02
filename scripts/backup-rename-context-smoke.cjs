@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
   assert = require('node:assert/strict'),
@@ -9,10 +10,10 @@ const { Store } = require('../src/core/store.cjs'),
   { Activity } = require('../src/core/activity.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs');
 const base = path.resolve(__dirname, '..'),
-  out = path.join(base, '.test-data', 'backup-rename-context-' + Date.now());
+  out = resolveContainedPath(base, '.test-data', 'backup-rename-context-' + Date.now());
 assert.equal(process.cwd(), base, 'Run the synthetic regression from its own candidate directory');
 fs.mkdirSync(out, { recursive: true });
-fs.mkdirSync(path.join(base, 'test-results'), { recursive: true });
+fs.mkdirSync(resolveContainedPath(base, 'test-results'), { recursive: true });
 const userdata = path.join(out, 'userdata'),
   source = path.join(out, 'synthetic-SaveGames'),
   temp = path.join(out, 'temp');
@@ -316,7 +317,7 @@ async function assertContext(scroll, label) {
     report.finishedAt = new Date().toISOString();
     fs.writeFileSync(path.join(out, 'result.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(
-      path.join(base, 'test-results', 'backup-rename-context-result.json'),
+      resolveContainedPath(base, 'test-results', 'backup-rename-context-result.json'),
       JSON.stringify({ ...report, evidence: out }, null, 2),
     );
   }

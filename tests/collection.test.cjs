@@ -12,6 +12,7 @@ const { Timeline } = require('../src/core/timeline.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('./fixtures.cjs');
 const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'yijian-collection-test-'));
+test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 const hash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 async function packageFor(name, seconds) {
   const data = path.join(root, name),

@@ -1,4 +1,5 @@
 'use strict';
+const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openTimelineEditor } = require('./ui-smoke-actions.cjs');
 const fs = require('node:fs'),
   path = require('node:path'),
@@ -9,8 +10,9 @@ const { Store } = require('../src/core/store.cjs'),
   { Saves, sha } = require('../src/core/saves.cjs');
 const { syntheticSave } = require('../tests/fixtures.cjs'),
   catalog = require('../src/data/catalog.cjs');
-const base = path.resolve(__dirname, '..'),
-  data = fs.mkdtempSync(path.join(base, '.test-data', 'timeline-upgrade-'));
+const base = path.resolve(__dirname, '..');
+for (const name of ['.test-data', 'test-results']) fs.mkdirSync(resolveContainedPath(base, name), { recursive: true });
+const data = fs.mkdtempSync(resolveContainedPath(base, '.test-data', 'timeline-upgrade-'));
 const source = path.join(data, '76561190000000000', 'SaveGames');
 fs.mkdirSync(source, { recursive: true });
 const store = new Store(data, catalog);
@@ -112,7 +114,7 @@ let app, child;
       'rgb(255, 255, 255)',
       'comparison item names preserve actual game quality colors',
     );
-    await win.screenshot({ path: path.join(base, 'test-results', 'timeline-upgrade-differences.png') });
+    await win.screenshot({ path: resolveContainedPath(base, 'test-results', 'timeline-upgrade-differences.png') });
     await openTimelineEditor(win);
     await win.locator('#timeline-label').fill('<测试节点>');
     await openTimelineEditor(win);
@@ -124,7 +126,7 @@ let app, child;
     await win.locator('[data-action="timeline-bookmark"]').filter({ hasText: '收藏此节点' }).waitFor();
     await win.locator('[data-action="timeline-bookmark"]').click();
     await win.locator('[data-action="timeline-bookmark"]').filter({ hasText: '取消收藏' }).waitFor();
-    await win.screenshot({ path: path.join(base, 'test-results', 'timeline-upgrade-preview.png') });
+    await win.screenshot({ path: resolveContainedPath(base, 'test-results', 'timeline-upgrade-preview.png') });
     await win.locator('[data-action="close-overlay"]').first().click();
     await win.locator('#timeline-search').fill('新的备注');
     assert.equal(await win.locator('.history-row').count(), 1);
@@ -183,7 +185,7 @@ let app, child;
         ),
         false,
       );
-      await win.screenshot({ path: path.join(base, 'test-results', 'timeline-upgrade-' + size[0] + '.png') });
+      await win.screenshot({ path: resolveContainedPath(base, 'test-results', 'timeline-upgrade-' + size[0] + '.png') });
     }
     assert.equal(sha(fs.readFileSync(path.join(source, '29.sav'))), before);
     assert.equal(new Timeline(timeline.root).inspect(first.id).record.note, '新的备注');
@@ -219,7 +221,7 @@ let app, child;
     process.exitCode = 1;
   } finally {
     fs.writeFileSync(
-      path.join(base, 'test-results', 'timeline-upgrade-ui.json'),
+      resolveContainedPath(base, 'test-results', 'timeline-upgrade-ui.json'),
       JSON.stringify(report, null, 2),
     );
     if (app && child?.exitCode === null) await app.close();

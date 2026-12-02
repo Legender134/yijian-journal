@@ -15,15 +15,16 @@ function platform(value, run) {
     Object.defineProperty(process, 'platform', original);
   }
 }
-function fixture() {
+function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-atomic-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const activity = new Activity(dir);
   activity.draft('checkpoint-1', { label: '原记录', note: '已保存的原文' });
   return { dir, activity, before: fs.readFileSync(activity.file) };
 }
 for (const code of ['EPERM', 'EBUSY']) {
-  test(`a short Windows ${code} replacement lock saves the draft once and keeps the exact previous bytes`, () => {
-    const { dir, activity, before } = fixture();
+  test(`a short Windows ${code} replacement lock saves the draft once and keeps the exact previous bytes`, (t) => {
+    const { dir, activity, before } = fixture(t);
     const rename = fs.renameSync,
       sources = [],
       failure = Object.assign(Error('synthetic short file lock'), { code });
@@ -51,8 +52,8 @@ for (const code of ['EPERM', 'EBUSY']) {
     assert.equal(fs.readdirSync(dir).filter((name) => name.endsWith('.tmp')).length, 0);
   });
 }
-test('a persistent Windows replacement refusal stays bounded and retains disk, memory, previous copy and unpublished bytes', () => {
-  const { dir, activity, before } = fixture();
+test('a persistent Windows replacement refusal stays bounded and retains disk, memory, previous copy and unpublished bytes', (t) => {
+  const { dir, activity, before } = fixture(t);
   const rename = fs.renameSync,
     sources = [],
     failure = Object.assign(Error('synthetic persistent refusal'), { code: 'EPERM' });
@@ -87,8 +88,8 @@ for (const [targetPlatform, code] of [
   ['win32', 'EIO'],
   ['linux', 'EPERM'],
 ]) {
-  test(`${targetPlatform} ${code} is reported immediately without replacement fallback`, () => {
-    const { activity, before } = fixture();
+  test(`${targetPlatform} ${code} is reported immediately without replacement fallback`, (t) => {
+    const { activity, before } = fixture(t);
     const rename = fs.renameSync,
       failure = Object.assign(Error('synthetic non-retryable error'), { code });
     let attempts = 0;
