@@ -590,17 +590,14 @@ test('read-back failures after command publication retain intent and never retry
   const s = setup(t);
   s.timeline.configure(s.source, true, 10);
   const command = path.join(s.bridge.root, 'command.txt');
-  const read = fs.readFileSync;
+  const open = fs.openSync;
   let checks = 0;
-  fs.readFileSync = (file, ...args) => {
-    if (file === command) {
+  t.mock.method(fs, 'openSync', (file, flags, ...args) => {
+    if (file === command && flags === (fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0))) {
       checks++;
       throw Error('synthetic post-publication verification failure');
     }
-    return read(file, ...args);
-  };
-  t.after(() => {
-    fs.readFileSync = read;
+    return open(file, flags, ...args);
   });
   await assert.rejects(s.bridge.save('auto'), (e) => {
     assert.equal(e.notReplaced, false);
@@ -609,7 +606,7 @@ test('read-back failures after command publication retain intent and never retry
   });
   assert.equal(checks, 1);
   assert.equal(s.timeline.data.pending.type, 'save');
-  assert.ok(read(command, 'utf8').includes(s.timeline.data.pending.id));
+  assert.ok(fs.readFileSync(command, 'utf8').includes(s.timeline.data.pending.id));
   assert.equal(s.timeline.data.enabled, false);
   assert.deepEqual(fs.readdirSync(s.source), []);
 });

@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { TextDecoder } = require('node:util');
+const { readCachedFile, readStableFile } = require('./fs-stable.cjs');
 const MAX_MANIFEST = 1024 * 1024;
 const RESULT_FILE = 'protection-export-result.json';
 const normalized = (value) =>
@@ -9,9 +10,11 @@ const normalized = (value) =>
 const samePath = (a, b) => normalized(a) === normalized(b);
 function realBackupRoot(root) {
   const stat = fs.lstatSync(root);
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !samePath(fs.realpathSync(root), root))
+  if (!stat.isDirectory() || stat.isSymbolicLink())
     throw problem('BACKUP_DIRECTORY_UNSAFE', '备份根目录不是普通目录或发生跳转');
-  return fs.realpathSync(root);
+  const resolved = fs.realpathSync.native(root);
+  if (!samePath(resolved, root)) throw problem('BACKUP_DIRECTORY_UNSAFE', '备份根目录不是普通目录或发生跳转');
+  return resolved;
 }
 function validBackupId(id) {
   if (typeof id !== 'string') return false;
@@ -28,18 +31,38 @@ function problem(code, reason) {
 }
 function backupDirectory(root, id) {
   if (!validBackupId(id)) throw problem('BACKUP_ID_INVALID', '备份目录编号无效');
-  root = realBackupRoot(root);
+  return backupDirectoryInRealRoot(realBackupRoot(root), id);
+}
+function backupDirectoryInRealRoot(root, id, entry) {
+  if (!validBackupId(id)) throw problem('BACKUP_ID_INVALID', '备份目录编号无效');
   const directory = path.join(root, id),
-    stat = fs.lstatSync(directory);
+    stat = fs.lstatSync(directory, { bigint: true });
   if (!stat.isDirectory() || stat.isSymbolicLink())
     throw problem('BACKUP_DIRECTORY_UNSAFE', '备份目录不是普通目录或含链接');
-  const resolved = fs.realpathSync(directory);
-  if (!samePath(resolved, directory) || !samePath(path.dirname(resolved), fs.realpathSync(root)))
-    throw problem('BACKUP_DIRECTORY_UNSAFE', '备份目录发生跳转，已停止访问');
-  return resolved;
+  const previous = entry?.directoryStat;
+  const known =
+    stat.ino !== 0n &&
+    entry?.directory === directory &&
+    previous?.dev === stat.dev &&
+    previous.ino === stat.ino;
+  if (!known) {
+    const resolved = fs.realpathSync.native(directory);
+    if (!samePath(resolved, directory) || !samePath(path.dirname(resolved), root))
+      throw problem('BACKUP_DIRECTORY_UNSAFE', '备份目录发生跳转，已停止访问');
+    if (entry) {
+      entry.directory = directory;
+      entry.manifest = undefined;
+      entry.verification = undefined;
+    }
+    if (!entry) return resolved;
+  }
+  entry.directoryStat = stat;
+  return directory;
 }
 function backupDirectories(root) {
-  root = realBackupRoot(root);
+  return backupIdsInRealRoot(realBackupRoot(root));
+}
+function backupIdsInRealRoot(root) {
   return fs
     .readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink() && validBackupId(entry.name))
@@ -105,33 +128,17 @@ function parseBackupManifest(bytes, id) {
   return validateBackupManifest(value, id);
 }
 function readBackupManifest(root, id) {
-  const directory = backupDirectory(root, id),
-    file = path.join(directory, 'manifest.json');
-  let handle;
+  return readManifestInDirectory(backupDirectory(root, id), id).value;
+}
+function readManifestInDirectory(directory, id, previous, select = (manifest) => manifest) {
+  const file = path.join(directory, 'manifest.json');
   try {
-    const before = fs.lstatSync(file, { bigint: true });
-    if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(MAX_MANIFEST))
-      throw problem('BACKUP_MANIFEST_UNSAFE', '备份清单不是普通文件、含链接或超过大小限制');
-    handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-    const opened = fs.fstatSync(handle, { bigint: true });
-    if (
-      !opened.isFile() ||
-      opened.size !== before.size ||
-      opened.ino !== before.ino ||
-      opened.dev !== before.dev
-    )
-      throw problem('BACKUP_MANIFEST_CHANGED', '备份清单在读取期间发生变化，请稍后重新检查');
-    const bytes = fs.readFileSync(handle),
-      after = fs.lstatSync(file, { bigint: true });
-    if (
-      after.isSymbolicLink() ||
-      !after.isFile() ||
-      ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].some((key) => before[key] !== after[key]) ||
-      BigInt(bytes.length) !== before.size
-    )
-      throw problem('BACKUP_MANIFEST_CHANGED', '备份清单在读取期间发生变化，请稍后重新检查');
-    return parseBackupManifest(bytes, id);
+    return readCachedFile(file, MAX_MANIFEST, previous, (bytes) => select(parseBackupManifest(bytes, id)));
   } catch (error) {
+    if (error.code === 'FILE_UNSAFE')
+      throw problem('BACKUP_MANIFEST_UNSAFE', '备份清单不是普通文件、含链接或超过大小限制');
+    if (error.code === 'FILE_CHANGED')
+      throw problem('BACKUP_MANIFEST_CHANGED', '备份清单在读取期间发生变化，请稍后重新检查');
     if (error.code?.startsWith('BACKUP_')) throw error;
     throw Object.assign(
       problem(
@@ -142,8 +149,6 @@ function readBackupManifest(root, id) {
       ),
       { diagnostic: `${error.code || 'IO'}: ${error.message}` },
     );
-  } finally {
-    if (handle !== undefined) fs.closeSync(handle);
   }
 }
 function backupMetadataError(root, id, error) {
@@ -259,24 +264,10 @@ function protectionExportReceipt(value) {
   return receipt;
 }
 function readProtectionExportResult(dataRoot) {
-  let file, handle;
+  let file;
   try {
     file = resultPath(dataRoot);
-    const stat = fs.lstatSync(file, { bigint: true });
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 64n * 1024n) throw Error('导出诊断记录无效');
-    handle = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-    const opened = fs.fstatSync(handle, { bigint: true });
-    if (!opened.isFile() || opened.size !== stat.size || opened.ino !== stat.ino || opened.dev !== stat.dev)
-      throw Error('导出诊断记录发生变化');
-    const bytes = fs.readFileSync(handle),
-      after = fs.lstatSync(file, { bigint: true });
-    if (
-      after.isSymbolicLink() ||
-      !after.isFile() ||
-      ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].some((key) => stat[key] !== after[key]) ||
-      BigInt(bytes.length) !== stat.size
-    )
-      throw Error('导出诊断记录发生变化');
+    const bytes = readStableFile(file, { maxBytes: 64 * 1024, checkParent: true });
     const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (
       !value ||
@@ -320,11 +311,14 @@ function readProtectionExportResult(dataRoot) {
       code: 'EXPORT_RESULT_UNREADABLE',
       file: '',
       message: '上次导出结果记录无法读取，不能确认导出完成。请保留原件并重新导出。',
-      diagnostic: error.message,
+      diagnostic:
+        error.code === 'FILE_UNSAFE'
+          ? '导出诊断记录无效'
+          : error.code === 'FILE_CHANGED'
+            ? '导出诊断记录发生变化'
+            : error.message,
       recordPath: file || path.join(dataRoot, RESULT_FILE),
     };
-  } finally {
-    if (handle !== undefined) fs.closeSync(handle);
   }
 }
 module.exports = {
@@ -332,6 +326,9 @@ module.exports = {
   validBackupId,
   backupDirectory,
   backupDirectories,
+  backupDirectoryInRealRoot,
+  backupIdsInRealRoot,
+  readManifestInDirectory,
   readBackupManifest,
   parseBackupManifest,
   backupMetadataError,

@@ -144,11 +144,11 @@ class GameBridge {
       return e.message;
     }
   }
-  location(source = this.timeline.data.source) {
+  location(source = this.timeline.data.source, options) {
     if (this.test) throw Error('测试环境不接入实际游戏');
     const pathIssue = this.nativePathIssue(source);
     if (pathIssue) throw Error(pathIssue);
-    const game = this.getGame();
+    const game = this.getGame(options);
     if (!game?.installed || game.build !== provenance.gameBuild)
       throw Error('原生存读档只支持已验证的游戏 Build ' + provenance.gameBuild + '；更新后请先停用接入组件');
     const bin = realDirectory(path.join(game.path, 'Wandering_Sword', 'Binaries', 'Win64'));
@@ -371,9 +371,9 @@ class GameBridge {
   canStop() {
     return !this.busy && !this.heartbeat() && this.stopped();
   }
-  installation() {
+  installation(options) {
     try {
-      const bin = this.location(),
+      const bin = this.location(undefined, options),
         marker = path.join(bin, '.yijian-component.json');
       if (!fs.existsSync(marker)) return { installed: false, reason: '尚未安装游戏接入组件' };
       const m = json(marker);
@@ -416,7 +416,7 @@ class GameBridge {
   }
   assertLaunchSafe() {
     if (this.test) throw Error('测试环境不接入实际游戏');
-    const game = this.getGame();
+    const game = this.getGame({ force: true });
     if (!game?.installed) return;
     const bin = path.join(game.path, 'Wandering_Sword', 'Binaries', 'Win64');
     const proxy = path.join(bin, 'dwmapi.dll');
@@ -447,7 +447,7 @@ class GameBridge {
       throw Error('Unicode 原生组件缺少已固定的构建来源，已停止安装');
     const nativeBytes = fs.readFileSync(path.join(resources, 'runtime', 'unicode', 'main.dll'));
     if (sha(nativeBytes) !== native.sha256) throw Error('Unicode 内置组件校验失败，已停止安装');
-    const bin = this.location(),
+    const bin = this.location(undefined, { force: true }),
       marker = path.join(bin, '.yijian-component.json');
     let mod = 'YijianJournalBridge',
       existing,
@@ -614,7 +614,7 @@ class GameBridge {
   disable() {
     if (this.busy || this.loadQueued || !this.canStop()) throw Error('请先退出游戏，再停用接入组件');
     // This remains available after a game update; only our verified proxy is renamed.
-    const game = this.getGame(),
+    const game = this.getGame({ force: true }),
       bin = realDirectory(path.join(game.path, 'Wandering_Sword', 'Binaries', 'Win64'));
     const marker = json(path.join(bin, '.yijian-component.json'));
     if (!same(marker.root, this.root)) throw Error('组件不属于当前手札');
@@ -664,7 +664,7 @@ class GameBridge {
     if (this.disposed || this.blocked()) throw Error('请先完成未处理的完整存档恢复');
     if (this.timeline.data.nativeProtocol !== PROTOCOL || !this.grantBinding)
       throw Error('请保护存档并重新明确开启时间线自动保存');
-    const installed = this.installation();
+    const installed = this.installation({ force: true });
     if (!installed.installed) throw Error(installed.reason);
     const source = this.timeline.data.source;
     if (path.basename(path.dirname(source)) !== this.account())

@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const { atomicWrite } = require('./store.cjs');
-const { readPlain } = require('./read-plain.cjs');
+const { readPlain } = require('./fs-stable.cjs');
 
 function validBounds(rect) {
   return (

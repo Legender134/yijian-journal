@@ -2,7 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { atomicWrite } = require('./store.cjs');
+const { atomicWriteBytes } = require('./store.cjs');
+const { readPlain, assertPlainDirectory } = require('./fs-stable.cjs');
 const { realDirectory, sha, isWithin } = require('./saves.cjs');
 const { readMetadata } = require('./save-reader.cjs');
 const { enrich } = require('./game-data.cjs');
@@ -13,21 +14,18 @@ const INTERVALS = Object.freeze([10, 20, 30, 60, 120, 300]);
 const SLOT = '29.sav';
 const bookmarked = (r) => r.bookmarked === true || (r.kind === 'manual' && r.bookmarked !== false);
 const MAX_SAVE = 32 * 1024 * 1024;
+const MAX_INDEX_BYTES = 32 * 1024 * 1024;
+const MAX_RECORDS = 100000;
 const safeHash = (h) => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h);
 const safeId = (id) =>
   typeof id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id);
 function readStable(file) {
-  const before = fs.lstatSync(file, { bigint: true });
-  if (!before.isFile() || before.isSymbolicLink() || before.size > BigInt(MAX_SAVE))
-    throw Error('时间线文件异常');
-  const bytes = fs.readFileSync(file),
-    after = fs.lstatSync(file, { bigint: true });
-  if (
-    ['size', 'mtimeNs', 'ctimeNs', 'ino'].some((k) => before[k] !== after[k]) ||
-    BigInt(bytes.length) !== after.size
-  )
-    throw Error('存档正在写入，请稍后重试');
-  return bytes;
+  return readPlain(file, MAX_SAVE);
+}
+function blobDirectoryStamp(dir) {
+  const stat = fs.lstatSync(dir, { bigint: true });
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('时间线副本目录含链接或不是普通目录');
+  return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs].join(':');
 }
 function writeBytes(file, bytes) {
   let replaced = false;
@@ -59,6 +57,8 @@ class Timeline {
     this.blobs = path.join(this.root, 'blobs');
     fs.mkdirSync(this.blobs, { recursive: true });
     realDirectory(this.blobs);
+    this.blobSizes = new Map();
+    this.blobStamp = blobDirectoryStamp(this.blobs);
     this.data = {
       schema: 1,
       enabled: false,
@@ -74,7 +74,7 @@ class Timeline {
     this.diagnostic = '';
     if (fs.existsSync(this.file)) {
       try {
-        this.data = this.validate(JSON.parse(readStable(this.file).toString('utf8')));
+        this.data = this.validate(JSON.parse(readPlain(this.file, MAX_INDEX_BYTES).toString('utf8')));
       } catch (e) {
         this.error = '时间线记录损坏，已停止自动存读档；原文件和历史副本保留。';
         this.diagnostic = e.message;
@@ -91,7 +91,7 @@ class Timeline {
       !(d.nativeProtocol === undefined || d.nativeProtocol === 0 || d.nativeProtocol === 2) ||
       !(d.ownerHash === '' || safeHash(d.ownerHash)) ||
       !Array.isArray(d.records) ||
-      d.records.length > 100000
+      d.records.length > MAX_RECORDS
     )
       throw Error('记录格式无效');
     const ids = new Set();
@@ -131,14 +131,45 @@ class Timeline {
       throw Error('中断操作格式无效');
     if (
       d.retired &&
-      (!Array.isArray(d.retired) || d.retired.length > 100000 || d.retired.some((h) => !safeHash(h)))
+      (!Array.isArray(d.retired) || d.retired.length > MAX_RECORDS || d.retired.some((h) => !safeHash(h)))
     )
       throw Error('轮换记录无效');
     return { ...d, pending: d.pending || null, retired: d.retired || [] };
   }
+  assertIndexCapacity(next, headroomBytes = 0) {
+    if (next.records.length > MAX_RECORDS || next.retired?.length > MAX_RECORDS)
+      throw Error('时间线索引超过 100000 条记录上限，原索引已保留');
+    const encoded = JSON.stringify(next, null, 2);
+    if (Buffer.byteLength(encoded, 'utf8') + headroomBytes > MAX_INDEX_BYTES)
+      throw Error('时间线索引超过 32 MiB 大小上限，原索引已保留');
+    return encoded;
+  }
+  assertCapacityForRecord(kind) {
+    // Do not assume rolling() will retire any record at receipt time, because
+    // a later receipt timestamp can cross a retention tier and keep an extra node.
+    // Reserve enough JSON headroom for the maximum 4,000-char escaped map name.
+    const probe = {
+      id: '00000000-0000-4000-8000-000000000000',
+      hash: '0'.repeat(64),
+      at: this.now(),
+      source: this.data.source,
+      kind,
+      map: 'M'.repeat(4000),
+      playSeconds: 999999999,
+    };
+    const maxRetired =
+      (this.data.retired?.length || 0) + Math.min(this.data.records.length, MAX_AUTOMATIC);
+    if (maxRetired > MAX_RECORDS)
+      throw Error('时间线索引超过 100000 条记录上限，原索引已保留');
+    this.assertIndexCapacity(
+      { ...this.data, records: [...this.data.records, probe], ownerHash: probe.hash, pending: null },
+      32 * 1024,
+    );
+  }
   commit(next = this.data) {
     if (this.error) throw Error(this.error);
-    atomicWrite(this.file, next);
+    const encoded = this.assertIndexCapacity(next);
+    atomicWriteBytes(this.file, encoded);
     this.data = next;
   }
   validateSource(source) {
@@ -184,14 +215,17 @@ class Timeline {
     };
     const file = path.join(target, SLOT);
     let retained;
+    let writeRetainedBlob = false;
     if (fs.existsSync(file)) {
       if (!Buffer.isBuffer(protectedSlot) || sha(readStable(file)) !== sha(protectedSlot))
         throw Error('29 号槽与保护副本不一致，请重新开启助手');
-      if (next.ownerHash !== sha(protectedSlot)) {
-        const { hash, meta } = this.blob(protectedSlot);
+      const slotHash = sha(protectedSlot);
+      if (next.ownerHash !== slotHash) {
+        const meta = readMetadata(protectedSlot);
+        if (!meta) throw Error('存档格式无法识别，已停止时间线');
         retained = {
           id: crypto.randomUUID(),
-          hash,
+          hash: slotHash,
           at: this.now(),
           source: target,
           kind: 'manual',
@@ -201,10 +235,13 @@ class Timeline {
           playSeconds: meta.playSeconds,
         };
         next.records = [...next.records, retained];
-        next.ownerHash = hash;
+        next.ownerHash = slotHash;
+        writeRetainedBlob = true;
       }
     } else if (protectedSlot || next.ownerHash) throw Error('29 号槽与保护副本不一致，请重新开启助手');
+    this.assertIndexCapacity(next);
     this.assertOwned(next);
+    if (writeRetainedBlob) this.blob(protectedSlot);
     this.commit(next);
     return retained;
   }
@@ -223,15 +260,24 @@ class Timeline {
     const meta = readMetadata(bytes);
     if (!meta) throw Error('存档格式无法识别，已停止时间线');
     const hash = sha(bytes),
-      file = path.join(realDirectory(this.blobs), hash + '.sav');
-    if (!fs.existsSync(file)) writeBytes(file, bytes);
-    else if (sha(readStable(file)) !== hash) throw Error('历史副本损坏，已停止操作');
+      file = path.join(assertPlainDirectory(this.blobs), hash + '.sav');
+    this.refreshBlobDirectory();
+    if (!fs.existsSync(file)) {
+      writeBytes(file, bytes);
+      this.blobStamp = blobDirectoryStamp(this.blobs);
+    } else if (sha(readStable(file)) !== hash) {
+      this.blobSizes.delete(hash);
+      throw Error('历史副本损坏，已停止操作');
+    }
+    this.blobSizes.set(hash, bytes.length);
     return { hash, meta };
   }
   record(bytes, kind = 'auto', at = this.now()) {
     if (!['auto', 'manual', 'before-load'].includes(kind) || !Number.isSafeInteger(at) || at < 0)
       throw Error('节点参数无效');
-    const { hash, meta } = this.blob(bytes);
+    const meta = readMetadata(bytes);
+    if (!meta) throw Error('存档格式无法识别，已停止时间线');
+    const hash = sha(bytes);
     const r = {
       id: crypto.randomUUID(),
       hash,
@@ -247,7 +293,10 @@ class Timeline {
     const retired = [
       ...new Set([...this.data.retired, ...all.filter((x) => !ids.has(x.id)).map((x) => x.hash)]),
     ];
-    this.commit({ ...this.data, records, ownerHash: hash, pending: null, retired });
+    const next = { ...this.data, records, ownerHash: hash, pending: null, retired };
+    this.assertIndexCapacity(next);
+    this.blob(bytes);
+    this.commit(next);
     try {
       this.collect();
     } catch {} // Rotation cannot invalidate an already verified save.
@@ -357,7 +406,7 @@ class Timeline {
     };
     protect(this.data);
     try {
-      const previous = this.validate(JSON.parse(readStable(this.file + '.previous')));
+      const previous = this.validate(JSON.parse(readPlain(this.file + '.previous', MAX_INDEX_BYTES)));
       for (const r of previous.records) keep.add(r.hash);
       protect(previous);
     } catch {}
@@ -367,11 +416,14 @@ class Timeline {
         retired.push(hash);
         continue;
       }
-      const file = path.join(realDirectory(this.blobs), hash + '.sav');
+      const file = path.join(assertPlainDirectory(this.blobs), hash + '.sav');
       try {
+        this.blobSizes.delete(hash);
         if (fs.existsSync(file)) {
           if (sha(readStable(file)) !== hash) throw Error('轮换文件已变化');
+          this.refreshBlobDirectory();
           fs.unlinkSync(file);
+          this.blobStamp = blobDirectoryStamp(this.blobs);
         }
       } catch {
         retired.push(hash);
@@ -383,7 +435,7 @@ class Timeline {
     if (!safeId(id)) throw Error('历史节点编号无效');
     const r = this.data.records.find((r) => r.id === id);
     if (!r) throw Error('历史节点不存在');
-    const bytes = readStable(path.join(realDirectory(this.blobs), r.hash + '.sav'));
+    const bytes = readStable(path.join(assertPlainDirectory(this.blobs), r.hash + '.sav'));
     if (sha(bytes) !== r.hash) throw Error('历史节点校验失败，无法读档');
     const raw = readMetadata(bytes, { details: true });
     if (!raw) throw Error('历史节点格式无法识别');
@@ -392,6 +444,7 @@ class Timeline {
   beginSave(id, kind) {
     if (!safeId(id) || !['auto', 'manual', 'before-load'].includes(kind)) throw Error('保存请求无效');
     if (this.data.pending) throw Error('上次时间线操作尚未完成');
+    this.assertCapacityForRecord(kind);
     if (
       this.data.records.some(
         (r) => r.source.toLowerCase() === this.data.source.toLowerCase() && r.at > this.now(),
@@ -486,6 +539,32 @@ class Timeline {
       };
     });
   }
+  refreshBlobDirectory() {
+    const stamp = blobDirectoryStamp(this.blobs);
+    if (stamp !== this.blobStamp) this.blobSizes.clear();
+    this.blobStamp = stamp;
+  }
+  historyBytes(records) {
+    try {
+      this.refreshBlobDirectory();
+    } catch {
+      this.blobSizes.clear();
+      return 0;
+    }
+    let bytes = 0;
+    for (const hash of new Set(records.map((r) => r.hash))) {
+      if (!this.blobSizes.has(hash)) {
+        try {
+          const stat = fs.lstatSync(path.join(this.blobs, hash + '.sav'), { throwIfNoEntry: false });
+          this.blobSizes.set(hash, stat?.isFile() ? stat.size : 0);
+        } catch {
+          continue;
+        }
+      }
+      bytes += this.blobSizes.get(hash);
+    }
+    return bytes;
+  }
   summary() {
     const records = this.data.records.filter(
       (r) => r.source.toLowerCase() === this.data.source.toLowerCase(),
@@ -516,13 +595,7 @@ class Timeline {
         .filter((r) => r.kind !== 'auto' || bookmarked(r))
         .reverse()
         .map((r) => ({ ...r, bookmarked: bookmarked(r) })),
-      bytes: [...new Set(records.map((r) => r.hash))].reduce((n, h) => {
-        try {
-          return n + fs.statSync(path.join(this.blobs, h + '.sav')).size;
-        } catch {
-          return n;
-        }
-      }, 0),
+      bytes: this.historyBytes(records),
     };
   }
 }

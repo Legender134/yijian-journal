@@ -4,7 +4,7 @@ const fs = require('node:fs'),
   crypto = require('node:crypto');
 const { Saves, realDirectory, listFiles } = require('./saves.cjs');
 const { atomicWrite } = require('./store.cjs');
-const { readPlain } = require('./read-plain.cjs');
+const { readPlain, assertPlainDirectory } = require('./fs-stable.cjs');
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 function durable(file, bytes) {
   const fd = fs.openSync(file, 'wx');
@@ -20,6 +20,8 @@ function durable(file, bytes) {
 function bindHistoricalBackup({ saves, payloadDirectory, source, stopped }) {
   if (typeof stopped !== 'function' || !stopped()) throw Error('请先退出游戏再准备迁移恢复');
   if (saves.busy || saves.pendingRestore()) throw Error('请先核对正在进行的完整存档恢复');
+  assertPlainDirectory(source);
+  assertPlainDirectory(payloadDirectory);
   const root = realDirectory(source),
     payload = realDirectory(payloadDirectory);
   const normalize = (p) => path.resolve(p).toLowerCase();
