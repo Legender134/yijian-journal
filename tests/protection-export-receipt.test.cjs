@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const vm = require('node:vm');
+
 const { Store } = require('../src/core/store.cjs');
 const { Saves } = require('../src/core/saves.cjs');
 const { ProtectionArchives } = require('../src/core/protection-archives.cjs');
@@ -13,6 +13,11 @@ const migration = require('../src/core/migration.cjs');
 const { recordProtectionExportResult, protectionExportReceipt } = require('../src/core/backup-anomalies.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const { syntheticSave } = require('./fixtures.cjs');
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 function machine(t) {
   const parent = process.env.YIJIAN_ANOMALY_TEST_ROOT || os.tmpdir();
   fs.mkdirSync(parent, { recursive: true });
@@ -120,77 +125,47 @@ test('real EIO distinguishes initial recording, failure recording, and recording
   }
 });
 
-const renderer = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
 const { pathToFileURL } = require('node:url');
 const { createIpcGuard, htmlPath } = require('../src/main/ipc-guard.cjs');
 const { registerProtectionHandlers } = require('../src/main/ipc-protection-handlers.cjs');
 const { registeredHandler } = require('./main-ipc-fixture.cjs');
-function section(source, start, end) {
-  const a = source.indexOf(start),
-    b = source.indexOf(end, a);
-  assert.ok(a >= 0 && b > a);
-  return source.slice(a, b);
-}
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function rendererHarness() {
   const requests = [],
     operations = [];
-  const context = {
-    api: {
-      exportProtection: () => new Promise((resolve) => operations.push(resolve)),
-      refresh: () => new Promise((resolve) => requests.push((data) => resolve({ ok: true, data }))),
+  const context = createRendererFixture(
+    {
+      protectionView: { omittedArchives: [{ id: 'retained-warning' }] },
+      environment: { saves: { files: [] }, protectionExportResult: { status: 'success', message: '旧成功' } },
+      recipeDiscoveryView: { result: null, busy: false },
+      route: 'saves',
+      drafts: new Map([['synthetic-note-profile', 'pending note']]),
+      worldView: {},
+      materialView: {},
+      referenceFollow: false,
     },
-    protectionView: { omittedArchives: [{ id: 'retained-warning' }] },
-    environment: { saves: { files: [] }, protectionExportResult: { status: 'success', message: '旧成功' } },
-    refreshRequest: 0,
-    refreshReadingsPending: false,
-    recipeDiscoveryRequest: 0,
-    recipeDiscoveryTimer: undefined,
-    recipeDiscoveryNeedsRefresh: false,
-    recipeDiscoveryView: { result: null, busy: false },
-    clearTimeout,
-    protectionExportRequest: 0,
-    route: 'saves',
-    captureJournalDraft() {},
-    flushJournalDrafts: async () => {},
-    captureIntentDrafts() {},
-    flushIntentDrafts: async () => {},
-    drafts: new Map([['synthetic-note-profile', 'pending note']]),
-    saveNote: async () => {},
-    render() {},
-    root: {},
-    previewRefreshes: 0,
-    entityPreviews: {
-      refreshOutside() {
-        context.previewRefreshes++;
+    {
+      api: {
+        exportProtection: () => new Promise((resolve) => operations.push(resolve)),
+        refresh: () => new Promise((resolve) => requests.push((data) => resolve({ ok: true, data }))),
       },
+      clearTimeout,
+      captureJournalDraft() {},
+      flushJournalDrafts: async () => {},
+      captureIntentDrafts() {},
+      flushIntentDrafts: async () => {},
+      saveNote: async () => {},
+      render() {},
+      root: {},
+      previewRefreshes: 0,
+      entityPreviews: {
+        refreshOutside() {
+          context.previewRefreshes++;
+        },
+      },
+      toast() {},
+      doc: { querySelector: () => null },
     },
-    toast() {},
-    journeyDraft: null,
-    worldView: {},
-    materialView: {},
-    referenceSaveName: undefined,
-    referenceFollow: false,
-    currentDrawer: null,
-    document: { querySelector: () => null },
-    Date,
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    section(renderer, 'async function call(', '\nfunction toast(') +
-      '\n' +
-      section(
-        renderer,
-        'function recipeDiscoverySourceSignature(',
-        '\nasync function refreshRecipeDiscovery(',
-      ) +
-      '\n' +
-      section(renderer, 'async function refreshLiveNpcDetail(', '\nasync function handle(') +
-      '\n' +
-      'async function runExport() { switch ("protection-export") {' +
-      section(renderer, "case 'protection-export': {", "    case 'protection-import-volumes':") +
-      '\n} }',
-    context,
   );
   return { context, requests, operations };
 }
@@ -207,17 +182,17 @@ test('unchanged background refresh retains the page while changed data and expli
   let renders = 0;
   context.render = () => renders++;
   let pending = context.refresh(true);
-  requests.shift()(JSON.parse(JSON.stringify(context.environment)));
+  requests.shift()(JSON.parse(JSON.stringify(context.runtime.environment)));
   await pending;
   assert.equal(renders, 0);
   assert.equal(context.previewRefreshes, 0);
   pending = context.refresh(true);
-  requests.shift()({ ...context.environment, recent: { name: 'synthetic-updated.sav' } });
+  requests.shift()({ ...context.runtime.environment, recent: { name: 'synthetic-updated.sav' } });
   await pending;
   assert.equal(renders, 1);
   assert.equal(context.previewRefreshes, 1);
   pending = context.refresh();
-  requests.shift()(JSON.parse(JSON.stringify(context.environment)));
+  requests.shift()(JSON.parse(JSON.stringify(context.runtime.environment)));
   await pending;
   assert.equal(renders, 2, 'an explicit refresh can render a newly selected page with unchanged data');
   assert.equal(context.previewRefreshes, 2);
@@ -225,7 +200,7 @@ test('unchanged background refresh retains the page while changed data and expli
 test('superseding refresh cannot turn a durable failure into an unrecorded generic failure', async () => {
   const { context, requests, operations } = rendererHarness(),
     receipt = failureReceipt();
-  const operation = context.runExport();
+  const operation = context.handle('protection-export');
   await tick();
   operations[0]({ ok: false, error: receipt.message, exportResult: receipt });
   await tick();
@@ -233,34 +208,34 @@ test('superseding refresh cannot turn a durable failure into an unrecorded gener
   const concurrent = context.refresh();
   requests[0]({ saves: { files: [] }, protectionExportResult: receipt });
   await operation;
-  assert.equal(context.environment.protectionExportResult.status, 'success');
-  assert.equal(context.protectionView.exportResultOverride.message, receipt.message);
-  assert.equal(context.protectionView.exportResultOverride.file, receipt.file);
-  assert.equal(context.protectionView.exportResultOverride.recordNotSaved, undefined);
-  assert.equal(context.route, 'saves', 'failure preserves the current backup list page');
+  assert.equal(context.runtime.environment.protectionExportResult.status, 'success');
+  assert.equal(context.runtime.protectionView.exportResultOverride.message, receipt.message);
+  assert.equal(context.runtime.protectionView.exportResultOverride.file, receipt.file);
+  assert.equal(context.runtime.protectionView.exportResultOverride.recordNotSaved, undefined);
+  assert.equal(context.runtime.route, 'saves', 'failure preserves the current backup list page');
   requests[1]({ saves: { files: [] }, protectionExportResult: { status: 'running' } });
   await concurrent;
-  assert.equal(context.protectionView.exportResultOverride.message, receipt.message);
-  assert.equal(context.protectionView.omittedArchives[0].id, 'retained-warning');
+  assert.equal(context.runtime.protectionView.exportResultOverride.message, receipt.message);
+  assert.equal(context.runtime.protectionView.omittedArchives[0].id, 'retained-warning');
 });
 test('cancel preserves an unrecorded warning, later success owns its receipt, and older responses cannot replace it', async () => {
   const { context, requests, operations } = rendererHarness();
   const warning = { ...failureReceipt(), recordNotSaved: true };
-  context.protectionView.exportResultOverride = warning;
-  const cancel = context.runExport();
+  context.runtime.protectionView.exportResultOverride = warning;
+  const cancel = context.handle('protection-export');
   await tick();
   operations[0]({ ok: true, data: { cancelled: true } });
   await cancel;
-  assert.equal(context.protectionView.exportResultOverride, warning);
-  assert.equal(context.protectionView.omittedArchives[0].id, 'retained-warning');
-  const old = context.runExport();
+  assert.equal(context.runtime.protectionView.exportResultOverride, warning);
+  assert.equal(context.runtime.protectionView.omittedArchives[0].id, 'retained-warning');
+  const old = context.handle('protection-export');
   await tick();
-  const duplicate = context.runExport();
+  const duplicate = context.handle('protection-export');
   await duplicate;
   assert.equal(operations.length, 2, 'rendered-again button cannot submit a duplicate while running');
   operations[1]({ ok: false, error: warning.message, exportResult: warning });
   await tick();
-  const latest = context.runExport();
+  const latest = context.handle('protection-export');
   await tick();
   const receipt = { schema: 1, at: Date.now(), status: 'success', file: '最新目标', message: '最新成功' };
   const omittedArchives = [{ id: 'new-warning' }];
@@ -273,8 +248,8 @@ test('cancel preserves an unrecorded warning, later success owns its receipt, an
   await latest;
   requests[0]({ saves: { files: [] }, protectionExportResult: warning });
   await old;
-  assert.equal(context.protectionView.exportResultOverride, receipt);
-  assert.equal(context.protectionView.omittedArchives[0].id, 'new-warning');
+  assert.equal(context.runtime.protectionView.exportResultOverride, receipt);
+  assert.equal(context.runtime.protectionView.omittedArchives[0].id, 'new-warning');
 });
 test('existing export IPC emits only bounded receipt fields', async () => {
   let handler;

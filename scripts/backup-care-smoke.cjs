@@ -575,6 +575,13 @@ function sourceHashes() {
     .filter((name) => name.endsWith('.cjs'))
     .sort()
     .map((name) => `src/main/${name}`);
+  const rendererModules = ['src/renderer/actions', 'src/renderer/controllers'].flatMap((directory) =>
+    fs
+      .readdirSync(path.join(base, directory))
+      .filter((name) => name.endsWith('.js'))
+      .sort()
+      .map((name) => `${directory}/${name}`),
+  );
   return Object.fromEntries(
     [
       'scripts/backup-care-smoke.cjs',
@@ -586,6 +593,7 @@ function sourceHashes() {
       ...mainModules,
       'src/preload.cjs',
       'src/renderer/app.js',
+      ...rendererModules,
     ].map((name) => [name, fileHash(path.join(base, name))]),
   );
 }

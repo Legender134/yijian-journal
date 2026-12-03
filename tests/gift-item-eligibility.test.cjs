@@ -374,8 +374,7 @@ test('actual journey page keeps unavailable gifts as manageable records without 
 async function editorHarness(p) {
   const { createGiftPicker } = await renderer('gift-picker.js');
   const { createPlacePicker } = await renderer('place-picker.js');
-  const { readIntentValues, writeIntentValues } = await renderer('intent-draft-views.js');
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
+  const { readIntentValues } = await renderer('intent-draft-views.js');
   const nodes = new Map(),
     dialogs = [];
   const decode = (value) =>
@@ -422,44 +421,34 @@ async function editorHarness(p) {
   const overlay = {
     querySelector: (selector) => (selector === '.modal' ? generic() : document.querySelector(selector)),
   };
-  const ctx = {
-    profile: () => p,
-    gameIndex: index,
-    journeyDraft: null,
-    esc,
-    act: dependencies.act,
-    giftPicker: createGiftPicker(dependencies),
-    placePicker: createPlacePicker(dependencies),
-    document,
-    overlay,
-    writeIntentValues,
-    activateIntentEditor() {},
-    loadGiftStock() {},
-    modal: (...args) => {
-      dialogs.push(args);
-      controls(args[2]);
-      for (const id of [
-        'journey-gift-quantity-status',
-        'journey-gift-budget-note',
-        'journey-gift-done-label',
-        'journey-person-options',
-        'journey-person-selection',
-        'journey-person-picker > summary',
-        'journey-item-options',
-        'journey-item-selection',
-        'journey-item-picker > summary',
-      ])
-        nodes.set('#' + id, generic());
+  const { createRendererFixture } = await import('./renderer-fixture.mjs');
+  const ctx = createRendererFixture(
+    { gameIndex: index, environment: { journey: null } },
+    {
+      profile: () => p,
+      act: dependencies.act,
+      giftPicker: createGiftPicker(dependencies),
+      placePicker: createPlacePicker(dependencies),
+      doc: document,
+      overlay,
+      activateIntentEditor() {},
+      modal: (...args) => {
+        dialogs.push(args);
+        controls(args[2]);
+        for (const id of [
+          'journey-gift-quantity-status',
+          'journey-gift-budget-note',
+          'journey-gift-done-label',
+          'journey-person-options',
+          'journey-person-selection',
+          'journey-person-picker > summary',
+          'journey-item-options',
+          'journey-item-selection',
+          'journey-item-picker > summary',
+        ])
+          nodes.set('#' + id, generic());
+      },
     },
-  };
-  require('node:vm').createContext(ctx);
-  const pickerStart = source.indexOf('function refreshGiftPicker('),
-    pickerEnd = source.indexOf('async function loadGiftStock(', pickerStart);
-  const dialogStart = source.indexOf('function journeyDialog('),
-    dialogEnd = source.indexOf('async function loadProtectionList(', dialogStart);
-  require('node:vm').runInContext(
-    source.slice(pickerStart, pickerEnd) + source.slice(dialogStart, dialogEnd),
-    ctx,
   );
   ctx.journeyDialog('gift', gift().id);
   return {
@@ -487,7 +476,7 @@ test('actual gift editor suppresses intrinsic-ban stock guidance and preserves c
   assert.match(harness.actions, /journey-intent-remove/);
   assert.equal(harness.values().itemId, sulfurId);
   for (const stock of [null, { known: true, available: {} }, { known: true, available: { 10501: 6 } }]) {
-    ctx.journeyDraft.giftPicker.item.stock = stock;
+    ctx.runtime.journeyDraft.giftPicker.item.stock = stock;
     ctx.refreshGiftQuantityHint();
     assert.equal(nodes.get('#journey-gift-quantity-status').textContent, '');
     assert.equal(nodes.get('#journey-gift-budget-note').textContent, '');
@@ -518,7 +507,7 @@ test('actual gift editor suppresses intrinsic-ban stock guidance and preserves c
     nodes.get('#journey-item').options.some((option) => option.value === medicineId && !option.disabled),
   );
   nodes.get('#journey-item').value = medicineId;
-  ctx.journeyDraft.giftPicker.item.stock = null;
+  ctx.runtime.journeyDraft.giftPicker.item.stock = null;
   ctx.refreshGiftPicker('item');
   assert.equal(harness.values().itemId, medicineId);
   for (const [stock, expected] of [
@@ -526,7 +515,7 @@ test('actual gift editor suppresses intrinsic-ban stock guidance and preserves c
     [{ known: true, available: {} }, '还缺 2 件'],
     [{ known: true, available: { 100: 6 } }, ''],
   ]) {
-    ctx.journeyDraft.giftPicker.item.stock = stock;
+    ctx.runtime.journeyDraft.giftPicker.item.stock = stock;
     ctx.refreshGiftQuantityHint();
     assert.equal(nodes.get('#journey-gift-quantity-status').textContent, expected);
     assert.equal(

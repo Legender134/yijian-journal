@@ -11,6 +11,11 @@ const esc = (value) =>
 const act = (action, label, cls, id) =>
   `<button class="${esc(cls)}" data-action="${esc(action)}" data-id="${esc(id)}">${label}</button>`;
 const options = { esc, act, pill: esc, icon: esc, when: esc };
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 const views = import(pathToFileURL(path.join(__dirname, '../src/renderer/flow-views.js')).href).then(
   ({ createFlowViews }) => createFlowViews(options),
 );
@@ -74,12 +79,7 @@ function detailsWithClass(html, className) {
     });
 }
 
-function renderFoldHarness(compact) {
-  const fs = require('node:fs'),
-    vm = require('node:vm');
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const start = source.indexOf('function captureDetailFolds('),
-    end = source.indexOf('function intentDraftBanner(', start);
+function renderFoldHarness(compact, renderPage) {
   const p = { id: 'synthetic-profile', referenceMode: 'latest', saveSlot: '', goals: [] };
   const viewport = { scrollTop: 0, scrollIntoView() {}, setAttribute() {} };
   const root = {
@@ -99,67 +99,48 @@ function renderFoldHarness(compact) {
       }));
     },
   };
-  const context = {
-    compact,
-    root,
-    overlay: { querySelector: () => null },
-    catalog: {},
-    state: { settings: { savePath: 'synthetic-saves' } },
-    profile: () => p,
-    route: 'home',
-    composing: false,
-    handbookSuspended: false,
-    companionMode: 'expanded',
-    companionMaterialFolds: { profileId: null, values: new Map() },
-    detailFolds: { scope: '', values: new Map() },
-    document: { activeElement: null },
-    entityPreviews: {
-      close() {},
-      closeWithin() {},
-      captureWithin() {},
-      restoreWithin() {},
-      captureFocusWithin() {},
-      restoreFocusWithin() {},
-      refreshOutside() {},
+  const context = createRendererFixture(
+    {
+      compact,
+      catalog: {},
+      state: { settings: { savePath: 'synthetic-saves' } },
+      companionMaterialFolds: { profileId: null, values: new Map() },
+      detailFolds: { scope: '', values: new Map() },
+      environment: {},
     },
-    currentFlow: () => ({ decisions: [] }),
-    captureIntentDrafts() {},
-    syncItineraryIntentEditors() {},
-    availableIntentDrafts: () => [],
-    availableJournalDrafts: () => [],
-    goalDone: () => false,
-    headings: {},
-    pending: false,
-    environment: {},
-    appUpdateViews: { badge: () => '' },
-  };
-  const page = () =>
-    '<details data-persist-detail="default-open" open></details>' +
-    (context.pending
-      ? ''
-      : '<details data-persist-detail="task-progress"></details><details data-persist-detail="material"></details>');
-  for (const name of [
-    'compactPage',
-    'homePage',
-    'checklistPage',
-    'duelsPage',
-    'libraryPage',
-    'databaseView',
-    'worldPage',
-    'materialPage',
-    'recipeDiscoveryPage',
-    'goalsPage',
-    'savesPage',
-    'settingsPage',
-    'archivesPage',
-    'journeyPage',
-    'journalPage',
-  ])
-    context[name] = page;
-  for (const name of ['navigationView', 'iconButton', 'healthAlert', 'icon', 'act', 'esc'])
-    context[name] = () => '';
-  vm.createContext(context);
-  vm.runInContext(source.slice(start, end) + '\nthis.render = render;', context);
+    {
+      root,
+      overlay: { querySelector: () => null },
+      profile: () => p,
+      doc: { activeElement: null },
+      entityPreviews: {
+        close() {},
+        closeWithin() {},
+        captureWithin() {},
+        restoreWithin() {},
+        captureFocusWithin() {},
+        restoreFocusWithin() {},
+        refreshOutside() {},
+      },
+      currentFlow: () => ({ decisions: [] }),
+      captureIntentDrafts() {},
+      syncItineraryIntentEditors() {},
+      availableIntentDrafts: () => [],
+      availableJournalDrafts: () => [],
+      goalDone: () => false,
+      compactPage: () => page(),
+      pages: { home: () => page(), checklist: () => page() },
+      act: () => '',
+      appUpdateViews: { badge: () => '' },
+    },
+  );
+  const page =
+    renderPage ||
+    (() =>
+      '<details data-persist-detail="default-open" open></details>' +
+      (context.pendingSave
+        ? ''
+        : '<details data-persist-detail="task-progress"></details><details data-persist-detail="material"></details>'));
   return {
     context,
     p,
@@ -234,9 +215,7 @@ test('a newly reached critical choice opens its task group despite an older clos
       active: ids.map((id) => task(id)),
       decisions: [{ id: 'curated-front', name: '先做当前目标', warning: '当前建议', choices: [] }],
     };
-    const harness = renderFoldHarness(compact);
-    harness.context.currentFlow = () => flow;
-    harness.context[compact ? 'compactPage' : 'homePage'] = () => view.panel(flow, { compact });
+    const harness = renderFoldHarness(compact, () => view.panel(flow, { compact }));
     harness.render();
     const find = () => harness.root.rows.find((row) => row.dataset.persistDetail.startsWith(prefix));
     const previousKey = find().dataset.persistDetail;
@@ -276,8 +255,7 @@ test('repeated shipped guide entries keep independent stable folds in risks, adv
         keys.length,
         `unique keys for ${compact ? 'companion' : 'main'} quest ${quest}`,
       );
-      const harness = renderFoldHarness(compact);
-      harness.context[compact ? 'compactPage' : 'homePage'] = () => html;
+      const harness = renderFoldHarness(compact, () => html);
       harness.render();
       const displayed = harness.root.rows.filter((row) =>
         /^flow-rule-(risk|advice|opportunity)-/.test(row.dataset.persistDetail),
@@ -306,19 +284,19 @@ for (const compact of [false, true]) {
     fold('task-progress').open = true;
     fold('material').open = true;
     fold('default-open').open = false;
-    context.pending = true;
+    context.pendingSave = true;
     render(true);
     assert.equal(fold('task-progress'), undefined);
     assert.equal(fold('default-open').open, false);
-    context.pending = false;
+    context.pendingSave = false;
     render(true);
     assert.equal(fold('task-progress').open, true);
     assert.equal(fold('material').open, true);
     assert.equal(fold('default-open').open, false);
     fold('task-progress').open = false;
-    context.pending = true;
+    context.pendingSave = true;
     render(true);
-    context.pending = false;
+    context.pendingSave = false;
     render(true);
     assert.equal(fold('task-progress').open, false, 'a later user close replaces the cached open state');
     render(false);
@@ -332,7 +310,7 @@ for (const compact of [false, true]) {
         p.id = 'other-profile';
       },
       ({ context }) => {
-        context.route = 'checklist';
+        context.runtime.route = 'checklist';
       },
       ({ p }) => {
         p.referenceMode = 'slot';
@@ -341,7 +319,7 @@ for (const compact of [false, true]) {
         p.saveSlot = '2.sav';
       },
       ({ context }) => {
-        context.state.settings.savePath = 'other-synthetic-saves';
+        context.runtime.state.settings.savePath = 'other-synthetic-saves';
       },
     ];
     for (const change of changes) {
@@ -453,35 +431,27 @@ test('shared task inventory is counted once in companion materials and action su
 });
 
 test('the main material page retains the same task demand before personal crafting tools', async () => {
-  const fs = require('node:fs'),
-    vm = require('node:vm');
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const start = source.indexOf('function materialPage('),
-    end = source.indexOf('function handbookPresentation(', start);
   const flow = current([material()]);
-  const context = {
-    profile: () => ({ craftPlans: [], craftList: [] }),
-    act,
-    esc,
-    when: esc,
-    currentFlow: () => flow,
-    flowViews: await views,
-    journeyTrashViews: { entry: () => '' },
-    recipeDiscoveryViews: { entry: () => '' },
-    materialViews: { page: () => '<section>个人制作管理</section>' },
-    gameIndex: {},
-    materialView: {},
-    readableSaves: () => [],
-    allocationLedger: () => '',
-    companionViews: { materials: () => '' },
-    companionData: {},
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    source.slice(start, end) + '\nthis.main=materialPage;this.companion=compactMaterialsPage;',
-    context,
+  const context = createRendererFixture(
+    {
+      gameIndex: {},
+      environment: { flow: { ...flow, profileId: 'p' } },
+      materialView: {},
+      companionData: {},
+    },
+    {
+      profile: () => ({ id: 'p', craftPlans: [], craftList: [] }),
+      act,
+      flowViews: await views,
+      journeyTrashViews: { entry: () => '' },
+      recipeDiscoveryViews: { entry: () => '' },
+      materialViews: { page: () => '<section>个人制作管理</section>' },
+      readableSaves: () => [],
+      resourcePriorityViews: { entry: () => '' },
+      companionViews: { materials: () => '' },
+    },
   );
-  for (const html of [context.main(), context.companion()]) {
+  for (const html of [context.materialPage(), context.compactMaterialsPage()]) {
     assert.match(html, /data-flow-task-materials.*合成测试任务.*需 5 · 持有 2 · 缺 3/s);
     assert.match(html, /data-flow-quest="quest-1"/);
     assert(html.indexOf('当前任务备料') < html.indexOf('个人制作管理') || html.includes('我的制作'));

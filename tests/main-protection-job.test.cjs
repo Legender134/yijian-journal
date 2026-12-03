@@ -2,12 +2,16 @@
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
+  path = require('node:path');
 const { registerProtectionHandlers, createProtectionJob } = require('../src/main/ipc-protection-handlers.cjs');
 const { createBridgeActions } = require('../src/main/ipc-bridge-handlers.cjs');
 const { createOperationFeedback } = require('../src/main/window-manager.cjs');
 const { registeredHandler } = require('./main-ipc-fixture.cjs');
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 function setup(flags = {}) {
   const messages = [],
     commands = [];
@@ -241,13 +245,6 @@ test('a completed local restore remains successful if saving its receipt fails, 
   );
 });
 
-const renderer = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-function rendererSection(start, end) {
-  const a = renderer.indexOf(start),
-    b = renderer.indexOf(end, a);
-  assert.ok(a >= 0 && b > a, start);
-  return renderer.slice(a, b);
-}
 function deferred() {
   let resolve, reject;
   const promise = new Promise((a, b) => {
@@ -278,73 +275,42 @@ function backupPreviewSetup() {
       this.firstChild = value ? {} : null;
     },
   };
-  const context = {
-    overlay,
-    compact: false,
-    handbookSuspended: false,
-    handbookRequest: 0,
-    handbookPresentation: () => null,
-    entityPreviews: {
-      close: noop,
-      closeWithin: noop,
-      captureWithin: noop,
-      restoreWithin: noop,
-      captureFocusWithin: noop,
-      restoreFocusWithin: noop,
-      refreshOutside: noop,
+  const context = createRendererFixture(
+    {
+      worldView: {},
+      route: 'saves',
+      state: { activeProfileId: 'synthetic-profile', settings: { savePath: 'synthetic-SaveGames' } },
+      environment: { backups: [] },
     },
-    root: { inert: false, querySelector: () => null },
-    carryLiveChoice: noop,
-    dockLiveChoice: noop,
-    document: { activeElement: null, querySelector: () => null },
-    window: { journal: { timelineRelease: async () => {} } },
-    CSS: { escape: (value) => value },
-    currentDrawer: null,
-    defaultFollow: () => true,
-    worldView: {},
-    worldRequest: 0,
-    drawerHistory: [],
-    backupPreviewRequest: 0,
-    backupRestorePending: false,
-    route: 'saves',
-    state: { activeProfileId: 'synthetic-profile', settings: { savePath: 'synthetic-SaveGames' } },
-    environment: { backups: [] },
-    resourcePriorityDraft: null,
-    resourcePriorityRequest: 0,
-    activeIntentEditor: null,
-    detailRequest: 0,
-    protectionRequest: 0,
-    lastFocus: null,
-    captureNodeDraft: noop,
-    captureJournalDraft: noop,
-    captureIntentDrafts: noop,
-    render: noop,
-    saveNote: async () => {},
-    toast: noop,
-    esc: (value) => String(value),
-    when: (value) => String(value),
-    bytes: (value) => String(value),
-    hours: (value) => String(value),
-    pill: (value, color) => `<span class="${color || ''}">${value}</span>`,
-    notice: (value) => `<p>${value}</p>`,
-    act: (action, label, _class, id) =>
-      `<button data-action="${action}" data-id="${id || ''}">${label}</button>`,
-    iconButton: () => '<button data-action="close-overlay">关闭</button>',
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    rendererSection('function rememberDrawer(', '\nconst paths =') +
-      rendererSection('function backupPreviewScope()', '\nasync function call(') +
-      rendererSection('function showOverlay(', '\nfunction dismissOverlay()') +
-      rendererSection('function closeOverlay()', '\nfunction showDetail(') +
-      '\nasync function handle(action, id, target, navigationFocused = false) { switch (action) {\n' +
-      rendererSection("    case 'backup-preview':", "    case 'backup-folder':") +
-      rendererSection("    case 'restore': {", "    case 'recover-restore': {") +
-      rendererSection("    case 'drawer-back': {", "    case 'navigate': {") +
-      rendererSection("    case 'navigate': {", "    case 'journey-refresh':") +
-      rendererSection("    case 'reconnect-detected': {", "    case 'refresh':") +
-      '} }',
-    context,
+    {
+      overlay,
+      handbookPresentation: () => null,
+      entityPreviews: {
+        close: noop,
+        closeWithin: noop,
+        captureWithin: noop,
+        restoreWithin: noop,
+        captureFocusWithin: noop,
+        restoreFocusWithin: noop,
+        refreshOutside: noop,
+      },
+      root: { inert: false, querySelector: () => null },
+      call: (...args) => context.request(...args),
+      carryLiveChoice: noop,
+      dockLiveChoice: noop,
+      doc: { activeElement: null, querySelector: () => null },
+      win: { journal: { timelineRelease: async () => {} } },
+      CSS: { escape: (value) => value },
+      defaultFollow: () => true,
+      captureNodeDraft: noop,
+      captureJournalDraft: noop,
+      captureIntentDrafts: noop,
+      render: noop,
+      saveNote: async () => {},
+      toast: noop,
+      act: (action, label, _class, id) =>
+        `<button data-action="${action}" data-id="${id || ''}">${label}</button>`,
+    },
   );
   const inspected = (id = 'synthetic-backup', label = '本次新校验') => ({
     id,
@@ -355,7 +321,7 @@ function backupPreviewSetup() {
     comparison: { sameSource: true, available: true, unchanged: 1, changed: 0, missing: 0, extra: 1 },
   });
   const invalid = () => {
-    assert.equal(context.currentDrawer.status, 'invalid');
+    assert.equal(context.runtime.currentDrawer.status, 'invalid');
     assert.doesNotMatch(markup, /校验已通过|完全一致|data-action="restore"/);
     assert.match(markup, /重新校验并预览/);
   };
@@ -364,18 +330,18 @@ function backupPreviewSetup() {
 
 test('backup restore synchronously revokes its snapshot, rejects duplicate requests, and requires a fresh inspect after every failure or cancellation', async () => {
   const { context: u, inspected, invalid, markup } = backupPreviewSetup();
-  u.call = async () => inspected();
+  u.request = async () => inspected();
   await u.handle('backup-preview', 'synthetic-backup');
   assert.match(markup(), /校验已通过|完全一致/);
   const pending = deferred();
   let requests = 0;
-  u.call = (method) => {
+  u.request = (method) => {
     assert.equal(method, 'restore');
     requests++;
     return pending.promise;
   };
   const work = u.handle('restore', 'synthetic-backup');
-  assert.equal(u.currentDrawer.status, 'restoring');
+  assert.equal(u.runtime.currentDrawer.status, 'restoring');
   assert.doesNotMatch(markup(), /校验已通过|完全一致|data-action="restore"/);
   await u.handle('restore', 'synthetic-backup');
   assert.equal(requests, 1);
@@ -385,23 +351,23 @@ test('backup restore synchronously revokes its snapshot, rejects duplicate reque
   assert.match(markup(), /任意恢复失败/);
   await u.handle('restore', 'synthetic-backup');
   assert.equal(requests, 1);
-  u.call = async () => {
+  u.request = async () => {
     throw Error('仍然损坏');
   };
   await u.handle('backup-preview', 'synthetic-backup');
   invalid();
   assert.match(markup(), /仍然损坏/);
-  u.call = async () => inspected();
+  u.request = async () => inspected();
   await u.handle('backup-preview', 'synthetic-backup');
   assert.match(markup(), /data-action="restore"/);
-  u.call = async () => ({ cancelled: true });
+  u.request = async () => ({ cancelled: true });
   await u.handle('restore', 'synthetic-backup');
   invalid();
   assert.match(markup(), /已取消恢复/);
-  assert.equal(u.backupRestorePending, false);
-  u.call = async () => inspected();
+  assert.equal(u.runtime.backupRestorePending, false);
+  u.request = async () => inspected();
   await u.handle('backup-preview', 'synthetic-backup');
-  u.call = async () => ({ restored: 1, environment: { backups: [] } });
+  u.request = async () => ({ restored: 1, environment: { backups: [] } });
   await u.handle('restore', 'synthetic-backup');
   assert.equal(markup(), '');
   assert.equal(u.root.inert, false);
@@ -412,19 +378,19 @@ test('deferred backup inspections cannot reopen closed drawers or replace newer 
     for (const reject of [false, true]) {
       const { context: u, inspected, markup } = backupPreviewSetup();
       const pending = deferred();
-      u.call = () => pending.promise;
+      u.request = () => pending.promise;
       const old = u.handle('backup-preview', 'synthetic-backup');
       if (change === 'close') u.closeOverlay();
       else if (change === 'search') u.showOverlay('<dialog>新的搜索框</dialog>');
       else if (change === 'navigation') await u.handle('navigate', 'home');
       else if (change === 'source') {
-        u.call = async () => ({
-          state: { ...u.state, settings: { savePath: 'other-synthetic-SaveGames' } },
+        u.request = async () => ({
+          state: { ...u.runtime.state, settings: { savePath: 'other-synthetic-SaveGames' } },
           environment: { backups: [] },
         });
         await u.handle('reconnect-detected', 'other-synthetic-SaveGames');
       } else {
-        u.call = async () =>
+        u.request = async () =>
           inspected(change === 'same-id' ? 'synthetic-backup' : 'other-backup', '新的预览');
         await u.handle('backup-preview', change === 'same-id' ? 'synthetic-backup' : 'other-backup');
       }
@@ -444,9 +410,9 @@ test('an older same-id inspect success cannot overwrite a newer inspect failure,
   const { context: u, inspected, invalid, markup } = backupPreviewSetup();
   const first = deferred(),
     second = deferred();
-  u.call = () => first.promise;
+  u.request = () => first.promise;
   const a = u.handle('backup-preview', 'synthetic-backup');
-  u.call = () => second.promise;
+  u.request = () => second.promise;
   const b = u.handle('backup-preview', 'synthetic-backup');
   second.reject(Error('新的校验失败'));
   await b;
@@ -454,12 +420,12 @@ test('an older same-id inspect success cannot overwrite a newer inspect failure,
   await a;
   invalid();
   assert.match(markup(), /新的校验失败/);
-  u.drawerHistory.push({ type: 'backup', data: inspected() });
-  u.currentDrawer = { type: 'guide' };
+  u.runtime.drawerHistory.push({ type: 'backup', data: inspected() });
+  u.runtime.currentDrawer = { type: 'guide' };
   const back = deferred();
-  u.call = () => back.promise;
+  u.request = () => back.promise;
   const work = u.handle('drawer-back');
-  assert.equal(u.currentDrawer.status, 'checking');
+  assert.equal(u.runtime.currentDrawer.status, 'checking');
   assert.doesNotMatch(markup(), /校验已通过|完全一致|data-action="restore"/);
   back.reject(Error('返回时重新校验失败'));
   await work;
@@ -470,15 +436,15 @@ test('late restore success, cancellation and failure leave a newer search or reo
   for (const result of ['success', 'cancelled', 'failure']) {
     for (const next of ['search', 'same-id']) {
       const { context: u, inspected, markup } = backupPreviewSetup();
-      u.call = async () => inspected();
+      u.request = async () => inspected();
       await u.handle('backup-preview', 'synthetic-backup');
       const pending = deferred();
-      u.call = () => pending.promise;
+      u.request = () => pending.promise;
       const work = u.handle('restore', 'synthetic-backup');
       u.closeOverlay();
       if (next === 'search') u.showOverlay('<dialog>恢复期间打开的新搜索</dialog>');
       else {
-        u.call = async () => inspected('synthetic-backup', '同 ID 新抽屉');
+        u.request = async () => inspected('synthetic-backup', '同 ID 新抽屉');
         await u.handle('backup-preview', 'synthetic-backup');
         assert.doesNotMatch(markup(), /校验已通过|完全一致|data-action="restore"/);
       }
@@ -492,7 +458,7 @@ test('late restore success, cancellation and failure leave a newer search or reo
       await work;
       assert.equal(markup(), expected, `${result}/${next}`);
       assert.equal(u.overlay.firstChild, owner);
-      assert.equal(u.backupRestorePending, false);
+      assert.equal(u.runtime.backupRestorePending, false);
     }
   }
 });
@@ -508,53 +474,43 @@ test('an import rejected before selection preserves its page and prior package d
         notices = [];
       let listReads = 0,
         rejected = true;
-      const context = {
-        action,
-        route: 'saves',
-        protectionView: { importFailure: previous },
-        saveNote: async () => {},
-        call: async () => {
-          if (rejected) throw Object.assign(Error('合成当前操作仍在进行'), { code });
-          return { cancelled: true };
+      const context = createRendererFixture(
+        { route: 'saves', protectionView: { importFailure: previous } },
+        {
+          saveNote: async () => {},
+          call: async () => {
+            if (rejected) throw Object.assign(Error('合成当前操作仍在进行'), { code });
+            return { cancelled: true };
+          },
+          loadProtectionList: async () => {
+            listReads++;
+          },
+          toast: (message, error) => notices.push({ message, error }),
         },
-        loadProtectionList: async () => {
-          listReads++;
-        },
-        toast: (message, error) => notices.push({ message, error }),
-      };
-      vm.createContext(context);
-      vm.runInContext(
-        'async function runImport() { switch(action) {' +
-          rendererSection(
-            "    case 'protection-import-volumes':",
-            "    case 'protection-import-error-dismiss':",
-          ) +
-          '} }',
-        context,
       );
-      await context.runImport();
+      await context.handle(action);
       if (code === 'PROTECTION_NOT_STARTED') {
-        assert.equal(context.route, 'saves');
-        assert.equal(context.protectionView.importFailure, previous);
+        assert.equal(context.runtime.route, 'saves');
+        assert.equal(context.runtime.protectionView.importFailure, previous);
         assert.equal(listReads, 0);
         assert.deepEqual(notices, [{ message: '合成当前操作仍在进行', error: true }]);
         rejected = false;
-        await context.runImport();
+        await context.handle(action);
         assert.equal(
-          context.protectionView.importFailure,
+          context.runtime.protectionView.importFailure,
           previous,
           'retry cancellation does not erase a previous real diagnosis',
         );
-        assert.equal(context.route, 'saves');
+        assert.equal(context.runtime.route, 'saves');
       } else {
-        assert.equal(context.route, 'archives');
-        assert.notEqual(context.protectionView.importFailure, previous);
+        assert.equal(context.runtime.route, 'archives');
+        assert.notEqual(context.runtime.protectionView.importFailure, previous);
         assert.equal(
-          context.protectionView.importFailure.mode,
+          context.runtime.protectionView.importFailure.mode,
           action.endsWith('volumes') ? 'directory' : 'files',
         );
         assert.match(
-          context.protectionView.importFailure.message,
+          context.runtime.protectionView.importFailure.message,
           code === 'PROTECTION_CHECKSUM_MISMATCH' ? /校验失败/ : /不是逸剑手札保护包/,
         );
         assert.equal(listReads, 1);

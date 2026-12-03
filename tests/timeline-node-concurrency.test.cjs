@@ -10,13 +10,13 @@ const { Timeline } = require(path.join(root, 'src/core/timeline.cjs')),
   { Activity } = require(path.join(root, 'src/core/activity.cjs')),
   { syntheticSave } = require(path.join(root, 'tests/fixtures.cjs'));
 const { registerBridgeHandlers } = require('../src/main/ipc-bridge-handlers.cjs');
-const renderer = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
-function section(source, start, end) {
-  const a = source.indexOf(start),
-    b = source.indexOf(end, a);
-  assert(a >= 0 && b > a);
-  return source.slice(a, b);
-}
+let createRendererFixture, createHandbookController, createActionDispatcher;
+test.before(async () => {
+  ({ createHandbookController } = await import('../src/renderer/controllers/handbook-handoff.js'));
+  ({ createActionDispatcher } = await import('../src/renderer/actions/index.js'));
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-node-concurrency-'));
   t.after(() => {
@@ -72,78 +72,59 @@ function setup(t) {
   ];
   const calls = [],
     notes = [],
-    context = vm.createContext({
-      currentDrawer: {
-        type: 'timeline',
-        data: { record: timeline.inspect(node.id).record, observedDraft: null },
+    context = createRendererFixture(
+      {
+        currentDrawer: {
+          type: 'timeline',
+          data: { record: timeline.inspect(node.id).record, observedDraft: null },
+        },
+        route: 'saves',
+        environment: { activity: activity.get() },
+        state: { activeProfileId: 'p', profiles: [{ id: 'p', notes: '原随手记' }] },
       },
-      compact: false,
-      handbookSuspended: false,
-      handbookRequest: 0,
-      detailRequest: 0,
-      route: 'saves',
-      environment: { activity: activity.get() },
-      nodeDraftQueue: Promise.resolve(),
-      pendingNodeDrafts: new Map(),
-      pendingNodeDraftBases: new Map(),
-      pendingNodeDraftOwners: new Map(),
-      refreshingTimelineNodes: new Set(),
-      submittingNodes: new Set(),
-      document: { querySelector: (selector) => fields[selector] },
-      overlay: { querySelectorAll: () => controls, firstElementChild: {} },
-      state: { activeProfileId: 'p', profiles: [{ id: 'p', notes: '原随手记' }] },
-      profile: () => context.state.profiles.find((p) => p.id === context.state.activeProfileId),
-      mutation: async (command) => {
-        notes.push(structuredClone(command));
-        context.state.profiles.find((p) => p.id === command.profileId).notes = command.value;
+      {
+        doc: { querySelector: (selector) => fields[selector] },
+        overlay: { querySelectorAll: () => controls, firstElementChild: {} },
+        profile: () =>
+          context.runtime.state.profiles.find((p) => p.id === context.runtime.state.activeProfileId),
+        mutation: async (command) => {
+          notes.push(structuredClone(command));
+          context.runtime.state.profiles.find((p) => p.id === command.profileId).notes = command.value;
+        },
+        saveNote: async () => {},
+        act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,
+        toast: () => {},
+        render: () => {},
+        timelineViews: { preview: (value) => value },
+        rememberDrawer: (value) => {
+          context.captureNodeDraft();
+          context.runtime.currentDrawer = value;
+        },
+        showOverlay: (value) => {
+          context.rendered = value;
+          fields['#timeline-label'].value = value.draft?.label ?? value.record.label ?? '';
+          fields['#timeline-note'].value = value.draft?.note ?? value.record.note ?? '';
+          context.nodeControlsDisabled(value.record.id, false);
+        },
+        modal: (...args) => {
+          context.modalArgs = args;
+          context.runtime.currentDrawer = null;
+        },
+        api: {
+          nodeDraft: envelope((id, value, expected, expectedDraft) => {
+            calls.push({ method: 'nodeDraft', id, value, expected });
+            return handlers['node-draft']({}, id, value, expected, expectedDraft);
+          }),
+          timelineUpdate: envelope((id, value, expected, expectedDraft) => {
+            calls.push({ method: 'timelineUpdate', id, value, expected });
+            return handlers['timeline-update']({}, id, value, expected, expectedDraft);
+          }),
+          timelineInspect: envelope((id) => ({ ...timeline.inspect(id), draft: activity.get().drafts[id] })),
+        },
       },
-      saveNote: async () => {},
-      act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,
-      esc: (value) => String(value).replaceAll('<', '&lt;'),
-      toast: () => {},
-      render: () => {},
-      timelineViews: { preview: (value) => value },
-      rememberDrawer: (value) => {
-        context.captureNodeDraft();
-        context.currentDrawer = value;
-      },
-      showOverlay: (value) => {
-        context.rendered = value;
-        fields['#timeline-label'].value = value.draft?.label ?? value.record.label ?? '';
-        fields['#timeline-note'].value = value.draft?.note ?? value.record.note ?? '';
-        context.nodeControlsDisabled(value.record.id, false);
-      },
-      modal: (...args) => {
-        context.modalArgs = args;
-        context.currentDrawer = null;
-      },
-      api: {
-        nodeDraft: envelope((id, value, expected, expectedDraft) => {
-          calls.push({ method: 'nodeDraft', id, value, expected });
-          return handlers['node-draft']({}, id, value, expected, expectedDraft);
-        }),
-        timelineUpdate: envelope((id, value, expected, expectedDraft) => {
-          calls.push({ method: 'timelineUpdate', id, value, expected });
-          return handlers['timeline-update']({}, id, value, expected, expectedDraft);
-        }),
-        timelineInspect: envelope((id) => ({ ...timeline.inspect(id), draft: activity.get().drafts[id] })),
-      },
-    });
-  vm.runInContext(
-    section(renderer, 'function removePendingNodeDraft(', '\nasync function prepareQuit('),
-    context,
-  );
-  vm.runInContext(section(renderer, 'function captureNodeDraft()', '\nconst orderedGoals'), context);
-  vm.runInContext(section(renderer, 'async function call(method,', '\nfunction toast('), context);
-  const branches =
-    section(renderer, "    case 'timeline-reload':", "    case 'node-draft-review':") +
-    section(renderer, "    case 'timeline-bookmark':", "    case 'shortcuts-save':") +
-    section(renderer, "    case 'timeline-draft-discard':", "    case 'reserve-save':");
+    );
   const act = async (action, id = node.id) => {
-    context.action = action;
-    context.id = id;
-    context.target = { dataset: {} };
-    await vm.runInContext('(async()=>{switch(action){' + branches + '}})()', context);
+    await context.handle(action, id, { dataset: {}, closest: () => null });
     assert.deepEqual(fs.readFileSync(path.join(saves, '1.sav')), bytes);
   };
   const base = () => {
@@ -172,22 +153,25 @@ function handoffHarness(s, direction) {
     sent = [],
     noop = () => {},
     asyncNoop = async () => {};
-  Object.assign(c, {
+  Object.assign(c.runtime, {
     compact: direction === 'send',
+    npcProgressView: {},
+    worldView: {},
+    materialView: {},
+    drawerHistory: [],
+  });
+  const handoffDeps = {
+    ...c,
     captureJournalDraft: noop,
     captureIntentDrafts: noop,
     flushJournalDrafts: asyncNoop,
     flushIntentDrafts: asyncNoop,
     closeOverlay: () => {
-      c.detailRequest++;
-      c.currentDrawer = null;
+      c.runtime.detailRequest++;
+      c.runtime.currentDrawer = null;
     },
-    npcProgressView: {},
-    worldView: {},
-    materialView: {},
     refresh: asyncNoop,
     restoreHandbookPresentation: noop,
-    drawerHistory: [],
     openHandbookDetail: async (value) => {
       sent.push(value);
       return false;
@@ -198,27 +182,27 @@ function handoffHarness(s, direction) {
       detail: { type: 'timeline', id: s.node.id },
     }),
     root: { querySelector: () => null },
-  });
+  };
+  const { receiveHandbookContext } = createHandbookController(c.runtime, handoffDeps);
+  const { handle } = createActionDispatcher(c.runtime, handoffDeps);
   c.api.window = async (action, value) => {
     assert.equal(action, 'main');
     sent.push(value);
     return { ok: true };
   };
-  if (direction === 'send') {
-    vm.runInContext(
-      'this.handoff=async()=>{const action="main";switch(action){' +
-        section(renderer, "    case 'main':", "    case 'window-minimize':") +
-        '}};',
-      c,
-    );
-  } else {
-    vm.runInContext(
-      section(renderer, 'async function receiveHandbookContext(', '\nasync function openHandbookDetail(') +
-        '\nthis.handoff=()=>receiveHandbookContext({profileId:"p",route:"saves",query:"",detail:{type:"timeline",id:"incoming-node"}});',
-      c,
-    );
-  }
-  return { run: () => c.handoff(), sent };
+  return {
+    run:
+      direction === 'send'
+        ? () => handle('main')
+        : () =>
+            receiveHandbookContext({
+              profileId: 'p',
+              route: 'saves',
+              query: '',
+              detail: { type: 'timeline', id: 'incoming-node' },
+            }),
+    sent,
+  };
 }
 
 for (const direction of ['send', 'receive']) {
@@ -231,9 +215,9 @@ for (const direction of ['send', 'receive']) {
         await assert.rejects(s.context.captureNodeDraft(), (e) => e.code === 'TIMELINE_NODE_CHANGED');
         await s.act('timeline-reload');
         await s.act(recovery);
-        assert.equal(s.context.pendingNodeDrafts.size, 0);
+        assert.equal(s.context.runtime.pendingNodeDrafts.size, 0);
         assert.equal(s.fields['#timeline-note'].value, '另一窗口正式新备注');
-        if (closed) s.context.currentDrawer = null;
+        if (closed) s.context.runtime.currentDrawer = null;
         const handoff = handoffHarness(s, direction);
         await handoff.run();
         assert.equal(handoff.sent.length, 1);
@@ -241,7 +225,7 @@ for (const direction of ['send', 'receive']) {
         assert.equal(s.timeline.inspect(s.node.id).record.note, '另一窗口正式新备注');
         assert.equal(s.activity.get().drafts[s.node.id], undefined);
         if (recovery === 'node-pending-to-note')
-          assert.match(s.context.state.profiles[0].notes, /本地冲突输入/);
+          assert.match(s.context.runtime.state.profiles[0].notes, /本地冲突输入/);
       }
     });
   }
@@ -253,8 +237,8 @@ for (const direction of ['send', 'receive']) {
     const handoff = handoffHarness(s, direction);
     await assert.rejects(handoff.run(), (e) => e.code === 'TIMELINE_NODE_CHANGED');
     assert.equal(handoff.sent.length, 0);
-    assert.equal(s.context.pendingNodeDrafts.get(s.node.id).note, '尚未恢复的本地输入');
-    assert.equal(s.context.handbookSuspended, false);
+    assert.equal(s.context.runtime.pendingNodeDrafts.get(s.node.id).note, '尚未恢复的本地输入');
+    assert.equal(s.context.runtime.handbookSuspended, false);
     assert.equal(s.timeline.inspect(s.node.id).record.note, '另一窗口正式新备注');
   });
 }
@@ -307,17 +291,17 @@ test('valid bounded versions permit draft and formal save while bookmark-only up
 });
 test('suspended handoff does not recapture the old companion DOM, and return reloads the authoritative saved note', async (t) => {
   const s = setup(t);
-  s.context.compact = true;
-  s.context.handbookSuspended = true;
+  s.context.runtime.compact = true;
+  s.context.runtime.handbookSuspended = true;
   s.fields['#timeline-note'].value = '随行转交前输入';
-  s.context.currentDrawer.data.draft = { label: '原名称', note: '随行转交前输入' };
+  s.context.runtime.currentDrawer.data.draft = { label: '原名称', note: '随行转交前输入' };
   s.externalSave('主窗正式新备注');
   await s.context.captureNodeDraft();
   assert.equal(s.calls.length, 0);
-  s.context.handbookSuspended = false;
+  s.context.runtime.handbookSuspended = false;
   await s.context.reloadTimelineDrawer();
   assert.equal(s.fields['#timeline-note'].value, '主窗正式新备注');
-  assert.equal(s.context.currentDrawer.data.draft, undefined);
+  assert.equal(s.context.runtime.currentDrawer.data.draft, undefined);
   assert.equal(s.activity.get().drafts[s.node.id], undefined);
   assert.equal(s.calls.length, 0);
 });
@@ -327,17 +311,17 @@ test('conflicting local input stays separate from the fresh record and can be tr
   s.fields['#timeline-note'].value = '随行未保存 <原文>';
   s.externalSave('主窗正式新备注');
   await assert.rejects(s.context.captureNodeDraft(), (e) => e.code === 'TIMELINE_NODE_CHANGED');
-  assert.equal(s.context.pendingNodeDrafts.get(s.node.id).note, '随行未保存 <原文>');
+  assert.equal(s.context.runtime.pendingNodeDrafts.get(s.node.id).note, '随行未保存 <原文>');
   assert.match(s.fields['#node-draft-status'].innerHTML, /核对并保留输入/);
   await s.act('timeline-reload');
-  assert.equal(s.context.currentDrawer.data.record.note, '主窗正式新备注');
-  assert.equal(s.context.currentDrawer.data.draftConflict.note, '随行未保存 <原文>');
+  assert.equal(s.context.runtime.currentDrawer.data.record.note, '主窗正式新备注');
+  assert.equal(s.context.runtime.currentDrawer.data.draftConflict.note, '随行未保存 <原文>');
   assert.equal(s.fields['#timeline-note'].disabled, true);
   await s.act('node-pending-to-note');
   assert.equal(s.notes[0].profileId, 'p');
   assert.equal(s.notes[0].value, '原随手记\n\n节点未保存输入\n随行未保存名称\n随行未保存 <原文>');
-  assert.equal(s.context.pendingNodeDrafts.size, 0);
-  assert.equal(s.context.pendingNodeDraftBases.size, 0);
+  assert.equal(s.context.runtime.pendingNodeDrafts.size, 0);
+  assert.equal(s.context.runtime.pendingNodeDraftBases.size, 0);
   assert.equal(s.timeline.inspect(s.node.id).record.note, '主窗正式新备注');
   assert.equal(s.fields['#timeline-note'].disabled, false);
 });
@@ -346,25 +330,25 @@ test('discarding only the conflicting local input leaves another window disk dra
     old = s.base();
   s.externalSave('主窗正式新备注');
   s.activity.draft(s.node.id, { label: '新草稿', note: '主窗另一份草稿' });
-  s.context.pendingNodeDrafts.set(s.node.id, { label: '旧输入', note: '旧输入' });
-  s.context.pendingNodeDraftBases.set(s.node.id, old);
+  s.context.runtime.pendingNodeDrafts.set(s.node.id, { label: '旧输入', note: '旧输入' });
+  s.context.runtime.pendingNodeDraftBases.set(s.node.id, old);
   await s.context.reloadTimelineDrawer();
   await s.act('node-pending-discard');
-  assert.equal(s.context.pendingNodeDrafts.size, 0);
+  assert.equal(s.context.runtime.pendingNodeDrafts.size, 0);
   assert.equal(s.activity.get().drafts[s.node.id].note, '主窗另一份草稿');
   assert.equal(s.fields['#timeline-note'].value, '主窗另一份草稿');
 });
 test('pending input remains recoverable after its original node is no longer readable', async (t) => {
   const s = setup(t),
     id = 'missing-node';
-  s.context.pendingNodeDrafts.set(id, { label: '失联节点名称', note: '保留原文' });
-  s.context.pendingNodeDraftBases.set(id, { label: '', note: '' });
+  s.context.runtime.pendingNodeDrafts.set(id, { label: '失联节点名称', note: '保留原文' });
+  s.context.runtime.pendingNodeDraftBases.set(id, { label: '', note: '' });
   await s.act('node-pending-review', id);
   assert.match(s.context.modalArgs[2], /失联节点名称.*保留原文/s);
   assert.match(s.context.modalArgs[3], /node-pending-to-note/);
   await s.act('node-pending-to-note', id);
   assert.match(s.notes[0].value, /失联节点名称\n保留原文/);
-  assert.equal(s.context.pendingNodeDrafts.has(id), false);
+  assert.equal(s.context.runtime.pendingNodeDrafts.has(id), false);
 });
 test('preload forwards only the explicit version context through the existing narrow API', () => {
   let exposed;
@@ -402,12 +386,12 @@ test('same-formal-version foreign drafts cannot be cleared by a stale formal sav
   const s = setup(t);
   s.fields['#timeline-note'].value = '窗口 A 输入';
   await s.context.captureNodeDraft();
-  const observed = s.context.currentDrawer.data.observedDraft;
+  const observed = s.context.runtime.currentDrawer.data.observedDraft;
   s.handlers['node-draft']({}, s.node.id, { label: '原名称', note: '窗口 B 输入' }, s.base(), observed);
   await s.act('timeline-edit-save');
   assert.equal(s.timeline.inspect(s.node.id).record.note, '原备注');
   assert.equal(s.activity.get().drafts[s.node.id].note, '窗口 B 输入');
-  assert.equal(s.context.currentDrawer.data.draftConflict.note, '窗口 A 输入');
+  assert.equal(s.context.runtime.currentDrawer.data.draftConflict.note, '窗口 A 输入');
   assert.equal(s.fields['#timeline-note'].value, '窗口 B 输入');
   await s.act('node-pending-to-note');
   assert(s.notes[0].value.includes('窗口 A 输入'));
@@ -420,14 +404,14 @@ test('same-formal-version foreign autosave blocks a stale local autosave without
   const s = setup(t);
   s.fields['#timeline-note'].value = '窗口 A 先前草稿';
   await s.context.captureNodeDraft();
-  const observed = s.context.currentDrawer.data.observedDraft;
+  const observed = s.context.runtime.currentDrawer.data.observedDraft;
   s.handlers['node-draft']({}, s.node.id, { label: '原名称', note: '窗口 B 新草稿' }, s.base(), observed);
   s.fields['#timeline-note'].value = '窗口 A 后续输入';
   await assert.rejects(s.context.captureNodeDraft(), (e) => e.code === 'TIMELINE_DRAFT_CHANGED');
   assert.equal(s.activity.get().drafts[s.node.id].note, '窗口 B 新草稿');
-  assert.equal(s.context.pendingNodeDrafts.get(s.node.id).note, '窗口 A 后续输入');
+  assert.equal(s.context.runtime.pendingNodeDrafts.get(s.node.id).note, '窗口 A 后续输入');
   await s.act('timeline-reload');
-  assert.equal(s.context.currentDrawer.data.draftConflict.note, '窗口 A 后续输入');
+  assert.equal(s.context.runtime.currentDrawer.data.draftConflict.note, '窗口 A 后续输入');
   await s.act('node-pending-discard');
   assert.equal(s.activity.get().drafts[s.node.id].note, '窗口 B 新草稿');
 });
@@ -435,7 +419,7 @@ test('discarding an old visible draft does not delete another window newer disk 
   const s = setup(t);
   s.fields['#timeline-note'].value = '窗口 A 草稿';
   await s.context.captureNodeDraft();
-  const observed = s.context.currentDrawer.data.observedDraft;
+  const observed = s.context.runtime.currentDrawer.data.observedDraft;
   s.handlers['node-draft']({}, s.node.id, { label: '原名称', note: '窗口 B 保留草稿' }, s.base(), observed);
   await s.act('timeline-draft-discard');
   assert.equal(s.activity.get().drafts[s.node.id].note, '窗口 B 保留草稿');
@@ -450,8 +434,8 @@ test('rapid queued edits advance their own acknowledged draft version instead of
   const second = s.context.captureNodeDraft();
   await Promise.all([first, second]);
   assert.equal(s.activity.get().drafts[s.node.id].note, '输入二');
-  assert.equal(s.context.pendingNodeDrafts.size, 0);
-  assert.equal(s.context.pendingNodeDraftOwners.size, 0);
+  assert.equal(s.context.runtime.pendingNodeDrafts.size, 0);
+  assert.equal(s.context.runtime.pendingNodeDraftOwners.size, 0);
 });
 test('draft versions are bounded, validate exact shape and refuse a stale delete without writes', (t) => {
   const s = setup(t),
@@ -504,26 +488,24 @@ test('quit stops at a draft conflict and exposes recovery while keeping the othe
   const s = setup(t);
   s.fields['#timeline-note'].value = '窗口 A 输入';
   await s.context.captureNodeDraft();
-  const observed = s.context.currentDrawer.data.observedDraft;
+  const observed = s.context.runtime.currentDrawer.data.observedDraft;
   s.handlers['node-draft']({}, s.node.id, { label: '原名称', note: '窗口 B 草稿' }, s.base(), observed);
   await s.act('timeline-edit-save');
-  Object.assign(s.context, {
-    captureJournalDraft: () => {},
-    captureIntentDrafts: () => {},
-    flushJournalDrafts: async () => {},
-    flushIntentDrafts: async () => {},
+  Object.assign(s.context.runtime, {
     pendingJournalDrafts: new Map(),
     pendingIntentDrafts: new Map(),
     drafts: new Map(),
     quitIntent: false,
   });
-  vm.runInContext(
-    section(renderer, 'async function prepareQuit()', '\nfunction captureNodeDraft()'),
-    s.context,
-  );
+  Object.assign(s.context, {
+    captureJournalDraft: () => {},
+    captureIntentDrafts: () => {},
+    flushJournalDrafts: async () => {},
+    flushIntentDrafts: async () => {},
+  });
   assert.equal(await s.context.prepareQuit(), false);
   assert.match(s.context.modalArgs[3], /node-pending-review/);
-  assert.equal(s.context.pendingNodeDrafts.get(s.node.id).note, '窗口 A 输入');
+  assert.equal(s.context.runtime.pendingNodeDrafts.get(s.node.id).note, '窗口 A 输入');
   assert.equal(s.activity.get().drafts[s.node.id].note, '窗口 B 草稿');
 });
 
@@ -538,7 +520,7 @@ test('late successful or failed pending-input reviews cannot reverse closing, na
     ]) {
       const s = setup(t),
         input = { label: '保留名称', note: '保留原文 <不改写>' };
-      s.context.pendingNodeDrafts.set(s.node.id, input);
+      s.context.runtime.pendingNodeDrafts.set(s.node.id, input);
       let finish;
       s.context.api.timelineInspect = () =>
         new Promise((resolve) => {
@@ -546,29 +528,29 @@ test('late successful or failed pending-input reviews cannot reverse closing, na
         });
       const work = s.act('node-pending-review');
       if (action === 'close-and-navigate') {
-        s.context.detailRequest++;
-        s.context.currentDrawer = null;
-        s.context.route = 'database';
+        s.context.runtime.detailRequest++;
+        s.context.runtime.currentDrawer = null;
+        s.context.runtime.route = 'database';
       } else if (action === 'new-modal') {
         s.context.overlay.firstElementChild = { newModal: true };
       } else if (action === 'profile-change') {
-        s.context.state.profiles.push({ id: 'other', notes: '' });
-        s.context.state.activeProfileId = 'other';
+        s.context.runtime.state.profiles.push({ id: 'other', notes: '' });
+        s.context.runtime.state.activeProfileId = 'other';
       } else if (action === 'handbook-handoff') {
-        s.context.handbookRequest++;
-      } else s.context.pendingNodeDrafts.set(s.node.id, { label: '更新名称', note: '较新输入' });
-      const pending = s.context.pendingNodeDrafts.get(s.node.id),
-        drawer = s.context.currentDrawer;
+        s.context.runtime.handbookRequest++;
+      } else s.context.runtime.pendingNodeDrafts.set(s.node.id, { label: '更新名称', note: '较新输入' });
+      const pending = s.context.runtime.pendingNodeDrafts.get(s.node.id),
+        drawer = s.context.runtime.currentDrawer;
       finish(
         outcome === 'success'
           ? { ok: true, data: s.timeline.inspect(s.node.id) }
           : { ok: false, error: '合成节点暂不可读' },
       );
       await work;
-      assert.equal(s.context.currentDrawer, drawer, action + '/' + outcome);
+      assert.equal(s.context.runtime.currentDrawer, drawer, action + '/' + outcome);
       assert.equal(s.context.rendered, undefined, action + '/' + outcome);
       assert.equal(s.context.modalArgs, undefined, action + '/' + outcome);
-      assert.equal(s.context.pendingNodeDrafts.get(s.node.id), pending);
+      assert.equal(s.context.runtime.pendingNodeDrafts.get(s.node.id), pending);
       assert.equal(s.timeline.inspect(s.node.id).record.note, '原备注');
     }
   }
@@ -577,14 +559,14 @@ test('the newest pending-input review wins while an earlier result or error cann
   for (const olderOutcome of ['success', 'failure']) {
     const s = setup(t),
       input = { label: '保留名称', note: '待核对输入' };
-    s.context.pendingNodeDrafts.set(s.node.id, input);
+    s.context.runtime.pendingNodeDrafts.set(s.node.id, input);
     const requests = [];
     s.context.api.timelineInspect = () => new Promise((resolve) => requests.push(resolve));
     const older = s.act('node-pending-review'),
       newer = s.act('node-pending-review');
     requests[1]({ ok: true, data: s.timeline.inspect(s.node.id) });
     await newer;
-    const drawer = s.context.currentDrawer,
+    const drawer = s.context.runtime.currentDrawer,
       rendered = s.context.rendered;
     assert.equal(drawer.type, 'timeline');
     assert.equal(drawer.data.draft.note, input.note);
@@ -594,9 +576,59 @@ test('the newest pending-input review wins while an earlier result or error cann
         : { ok: false, error: '较早请求失败' },
     );
     await older;
-    assert.equal(s.context.currentDrawer, drawer);
+    assert.equal(s.context.runtime.currentDrawer, drawer);
     assert.equal(s.context.rendered, rendered);
     assert.equal(s.context.modalArgs, undefined);
-    assert.equal(s.context.pendingNodeDrafts.get(s.node.id), input);
+    assert.equal(s.context.runtime.pendingNodeDrafts.get(s.node.id), input);
   }
+});
+
+test('flushNodeDrafts applies its IPC receipt to the latest environment after a concurrent refresh', async (t) => {
+  const s = setup(t);
+  const drawerData = s.context.runtime.currentDrawer.data;
+  drawerData.observedDraft = null;
+  const draft = { label: '新标签', note: '新备注' };
+  s.context.runtime.pendingNodeDrafts.set(s.node.id, draft);
+  s.context.runtime.pendingNodeDraftBases.set(s.node.id, { label: '原名称', note: '原备注' });
+  s.context.runtime.pendingNodeDraftOwners.set(s.node.id, drawerData);
+  const oldEnv = s.context.runtime.environment;
+  const refreshedEnv = { activity: { drafts: {} } };
+  let finishDraft;
+  s.context.api.nodeDraft = () =>
+    new Promise((resolve) => {
+      finishDraft = resolve;
+    });
+  const flushing = s.context.flushNodeDrafts();
+  await new Promise(setImmediate);
+  s.context.runtime.environment = refreshedEnv;
+  const savedActivity = { drafts: { [s.node.id]: { ...draft, at: '2026-12-03T12:00:00Z' } } };
+  finishDraft({ ok: true, data: savedActivity });
+  await flushing;
+  assert.equal(s.context.runtime.environment, refreshedEnv);
+  assert.equal(s.context.runtime.environment.activity, savedActivity);
+  assert.notEqual(oldEnv.activity, savedActivity);
+  assert.deepEqual(drawerData.observedDraft, savedActivity.drafts[s.node.id]);
+  assert.equal(s.context.runtime.pendingNodeDrafts.has(s.node.id), false);
+});
+
+test('timeline-bookmark conflict preserves node A input even if node B opens while awaiting', async (t) => {
+  const s = setup(t);
+  s.context.runtime.currentDrawer.data.draft = { label: 'A原始草稿', note: 'A原始备注' };
+  s.fields['#timeline-label'].value = 'A未提交标题';
+  s.fields['#timeline-note'].value = 'A未提交备注';
+  let releaseUpdate;
+  s.context.api.timelineUpdate = () =>
+    new Promise((resolve) => {
+      releaseUpdate = resolve;
+    });
+  const pendingBookmark = s.act('timeline-bookmark');
+  await new Promise(setImmediate);
+  s.fields['#timeline-label'].value = 'B窗口标题';
+  s.fields['#timeline-note'].value = 'B窗口备注';
+  releaseUpdate({ ok: false, code: 'TIMELINE_NODE_CHANGED', error: '另一窗口已更新' });
+  await pendingBookmark;
+  assert.deepEqual(s.context.runtime.pendingNodeDrafts.get(s.node.id), {
+    label: 'A未提交标题',
+    note: 'A未提交备注',
+  });
 });

@@ -233,9 +233,6 @@ test('current checkpoint consequences are visible before disclosure in both wind
 });
 
 test('a live flow without any readable save preserves its cohort through actual namesake navigation', async () => {
-  const fs = require('node:fs'),
-    path = require('node:path'),
-    vm = require('node:vm');
   const { encyclopedia } = require('../src/core/game-data.cjs');
   const { createEntityReferences } = await import('../src/renderer/entity-references.js');
   const { handbookContext } = require('../src/core/handbook-context.cjs');
@@ -260,66 +257,50 @@ test('a live flow without any readable save preserves its cohort through actual 
   assert.equal(flow.available, true);
   assert.equal(flow.reference.origin, 'live');
   assert.equal(flow.reference.name, undefined);
-  const app = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const part = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
-  const ctx = {
-    currentDrawer: null,
-    drawerHistory: [],
-    referenceSave: null,
-    referenceSaveName: undefined,
-    referenceFollow: true,
-    detailRequest: 0,
-    handbookRequest: 0,
-    entityReferences: references,
-    defaultFollow: () => true,
-    defaultReference: () => '',
-    latestReference: () => '',
-    currentFlow: () => flow,
-    profile: () => profile,
-    act: () => '',
-    esc: String,
-    iconButton: () => '',
-    showOverlay() {},
-    rememberDrawer(view) {
-      ctx.currentDrawer = view;
+  const { createRendererFixture } = await import('./renderer-fixture.mjs');
+  const ctx = createRendererFixture(
+    {
+      referenceFollow: true,
+      npcProgressView: { tab: 'remaining', query: '', page: 0 },
+      worldView: {},
+      route: 'duels',
+      databaseKind: '全部',
     },
-    npcProgressView: { tab: 'remaining', query: '', page: 0 },
-    worldView: {},
-    placeMapScopes: new Map(),
-    call: async () => assert.fail('there is no save to read'),
-    route: 'duels',
-    query: '',
-    databaseKind: '全部',
-    databaseType: '全部',
-    databasePage: 0,
-    recipeQuantity: () => 1,
-    handbookPresentation: () => null,
-    overlay: { querySelector: () => null },
-    restoreHandbookPresentation() {},
-    showWorldDetail: async (_id, _type, _replace, view) =>
-      (ctx.currentDrawer = { type: 'world-place', ...view }),
-  };
-  vm.createContext(ctx);
-  vm.runInContext(
-    [
-      part('async function showEntityChoice(', 'function captureDetailFolds('),
-      part('function handbookReadingContext(', 'async function receiveHandbookContext('),
-      part('async function openHandbookDetail(', 'function recipeDiscoveryPage('),
-      "this.choose=async(id,target)=>{switch('entity-choice'){" +
-        part("    case 'entity-choice':", "    case 'archive-entity': {") +
-        '}};',
-    ].join('\n'),
-    ctx,
+    {
+      entityReferences: references,
+      defaultFollow: () => true,
+      defaultReference: () => '',
+      latestReference: () => '',
+      currentFlow: () => flow,
+      profile: () => profile,
+      act: () => '',
+      showOverlay() {},
+      rememberDrawer(view) {
+        ctx.runtime.currentDrawer = view;
+      },
+      call: async () => assert.fail('there is no save to read'),
+      recipeQuantity: () => 1,
+      handbookPresentation: () => null,
+      overlay: { querySelector: () => null },
+      restoreHandbookPresentation() {},
+      showWorldDetail: async (_id, _type, _replace, view) =>
+        (ctx.runtime.currentDrawer = { type: 'world-place', ...view }),
+    },
   );
-  await ctx.choose('name:武当', { closest: () => ({}) });
-  assert.equal(ctx.currentDrawer.liveContext, true);
-  assert.equal(ctx.currentDrawer.reference, flow.liveReference);
-  assert.match(references.choiceSummary(choices[0], choices, ctx.currentDrawer.reference), /当前地点/);
+  await ctx.handle('entity-choice', 'name:武当', {
+    closest: (selector) => selector === '[data-flow], .duel-page',
+  });
+  assert.equal(ctx.runtime.currentDrawer.liveContext, true);
+  assert.equal(ctx.runtime.currentDrawer.reference, flow.liveReference);
+  assert.match(
+    references.choiceSummary(choices[0], choices, ctx.runtime.currentDrawer.reference),
+    /当前地点/,
+  );
   const wire = handbookContext(ctx.handbookReadingContext());
   assert.equal(wire.reference.live, true);
   await ctx.openHandbookDetail(wire);
-  assert.equal(ctx.currentDrawer.reference, flow.liveReference);
+  assert.equal(ctx.runtime.currentDrawer.reference, flow.liveReference);
   await ctx.openHandbookDetail({ ...wire, detail: { type: 'world-place', id: choices[0].id, quantity: 1 } });
-  assert.equal(ctx.currentDrawer.reference, flow.liveReference);
-  assert.equal(ctx.currentDrawer.liveContext, true);
+  assert.equal(ctx.runtime.currentDrawer.reference, flow.liveReference);
+  assert.equal(ctx.runtime.currentDrawer.liveContext, true);
 });

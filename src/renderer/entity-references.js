@@ -465,7 +465,15 @@ export function createEntityReferences({ index, esc, picture, icon, qualityText 
 }
 
 // Event delegation survives renderer refreshes. The preview contains no controls.
-export function installEntityPreviews({ document, window, references, context }) {
+export function installEntityPreviews({
+  document,
+  window,
+  references,
+  context,
+  setTimeout = globalThis.setTimeout,
+  clearTimeout = globalThis.clearTimeout,
+  MutationObserver = globalThis.MutationObserver,
+}) {
   const panel = document.createElement('aside');
   panel.id = 'entity-preview';
   panel.className = 'entity-preview';

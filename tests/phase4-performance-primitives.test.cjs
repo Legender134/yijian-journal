@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const vm = require('node:vm');
+
 const { createOverviewService } = require('../src/main/overview-service.cjs');
 const { createGameProbe, bridgeOptions, startGuidancePolling } = require('../src/main/startup-controller.cjs');
 const { createGameEnvironmentCache } = require('../src/core/environment-cache.cjs');
@@ -23,12 +23,6 @@ function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-phase4-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
-}
-function section(source, start, end) {
-  const a = source.indexOf(start),
-    b = source.indexOf(end, a);
-  assert.ok(a >= 0 && b > a, start);
-  return source.slice(a, b);
 }
 const linkDirectory = (from, to) =>
   fs.symlinkSync(from, to, process.platform === 'win32' ? 'junction' : 'dir');
@@ -340,7 +334,6 @@ test('timeline writer enforces record and encoded UTF-8 limits before changing e
 });
 
 test('background refresh ignores only the two relative node times and still publishes the newest environment', async () => {
-  const renderer = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
   const env = {
     saves: { files: [] },
     health: {},
@@ -371,33 +364,23 @@ test('background refresh ignores only the two relative node times and still publ
   let next,
     renders = 0,
     previews = 0;
-  const context = {
-    environment: env,
-    call: async () => next,
-    render: (preserve) => {
-      assert.equal(preserve, true);
-      renders++;
-    },
-    recipeDiscoverySourceSignature: () => '',
-    refreshReadingsPending: false,
-    refreshRequest: 0,
-    worldView: {},
-    materialView: {},
-    journeyDraft: null,
-    route: 'saves',
-    currentDrawer: null,
-    referenceSaveName: undefined,
-    referenceFollow: false,
-    root: {},
-    entityPreviews: {
-      refreshOutside() {
-        previews++;
+  const { createRendererFixture } = await import('./renderer-fixture.mjs');
+  const context = createRendererFixture(
+    { environment: env, worldView: {}, materialView: {}, route: 'saves', referenceFollow: false },
+    {
+      call: async () => next,
+      render: (preserve) => {
+        assert.equal(preserve, true);
+        renders++;
+      },
+      recipeDiscoverySourceSignature: () => '',
+      root: {},
+      entityPreviews: {
+        refreshOutside() {
+          previews++;
+        },
       },
     },
-  };
-  vm.runInNewContext(
-    section(renderer, 'async function refreshLiveNpcDetail(', '\nasync function handle('),
-    context,
   );
   next = structuredClone(env);
   const record = next.timeline.nodes[0].record;
@@ -405,8 +388,8 @@ test('background refresh ignores only the two relative node times and still publ
   record.gapSeconds += 5;
   await context.refresh(true);
   assert.deepEqual([renders, previews], [0, 0]);
-  assert.equal(context.environment, next);
-  assert.equal(context.environment.timeline.nodes[0].record.ageSeconds, 20);
+  assert.equal(context.runtime.environment, next);
+  assert.equal(context.runtime.environment.timeline.nodes[0].record.ageSeconds, 20);
   for (const change of [
     (e) => {
       e.timeline.nodes[0].record.id = 'new';
@@ -454,12 +437,12 @@ test('background refresh ignores only the two relative node times and still publ
       e.protectionExportResult = { status: 'failed' };
     },
   ]) {
-    next = structuredClone(context.environment);
+    next = structuredClone(context.runtime.environment);
     change(next);
     renders = 0;
     await context.refresh(true);
     assert.equal(renders, 1, String(change));
-    assert.equal(context.environment, next);
+    assert.equal(context.runtime.environment, next);
   }
   renders = 0;
   next = structuredClone(next);

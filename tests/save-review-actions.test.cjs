@@ -1,27 +1,24 @@
 'use strict';
 const test = require('node:test'),
-  assert = require('node:assert/strict'),
-  fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-const start = source.indexOf('function saveReviewActions('),
-  end = source.indexOf('function savesPage()', start);
-assert(start > 0 && end > start);
+  assert = require('node:assert/strict');
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 const files = [
   { name: '1.sav', metadata: { mapName: '梧桐村' }, modifiedAt: '2026-10-16T04:00:00Z' },
   { name: '2.sav', metadata: { mapName: '武当派' }, modifiedAt: '2026-10-15T04:00:00Z' },
 ];
 function render(selected, rows = files, compact = true, sourceFiles = rows) {
-  const context = vm.createContext({
-    readableSaves: () => rows,
-    defaultReference: () => selected,
-    environment: { saves: { files: sourceFiles } },
-    act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,
-    esc: (value) => String(value),
-    when: (value) => String(value),
-  });
-  vm.runInContext(source.slice(start, end), context);
+  const context = createRendererFixture(
+    {
+      state: { activeProfileId: 'p', profiles: [{ id: 'p', saveSlot: selected }] },
+      environment: { saves: { files: sourceFiles } },
+    },
+    { act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>` },
+  );
+  assert.equal(typeof context.saveReviewActions, 'function');
   return context.saveReviewActions(compact);
 }
 test('save review and comparison use the selected fixed progress without changing it or exposing it in the normal heading', () => {
@@ -51,15 +48,6 @@ test('missing fixed progress never silently reviews another save; empty and sing
   assert.doesNotMatch(render('2.sav', files, false), /compact-save-history/);
 });
 
-const refModeStart = source.indexOf('const profileReferenceMode ='),
-  refModeEnd = source.indexOf('const defaultFollow =', refModeStart);
-const modalStart = source.indexOf('function saveSlotModal('),
-  modalEnd = source.indexOf('function searchModal(', modalStart);
-const handleStart = source.indexOf('async function handle('),
-  switchStart = source.indexOf('  switch (action)', handleStart),
-  caseStart = source.indexOf("    case 'save-slot':", switchStart),
-  caseEnd = source.indexOf("    case 'save-slot-save':", caseStart);
-assert(refModeStart > 0 && refModeEnd > refModeStart && modalStart > 0 && modalEnd > modalStart && caseEnd > caseStart);
 const stale = [
   { name: '1.sav', metadata: { mapName: '梧桐村' } },
   { name: '3.sav', metadata: { mapName: '武当派' } },
@@ -71,38 +59,22 @@ const fresh = [
 function harness() {
   const pending = [],
     modals = [],
-    context = vm.createContext({
-      environment: { saves: { files: stale } },
-      currentDrawer: null,
-      handbookRequest: 0,
-      refreshRequest: 0,
-      refreshReadingsPending: false,
-      handbookSuspended: false,
-      overlay: { firstChild: null },
-      profileValue: { id: 'one', saveSlot: '2.sav' },
-      profile: () => context.profileValue,
-      call: async (method) => {
-        assert.equal(method, 'refresh');
-        return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    context = createRendererFixture(
+      {
+        state: { activeProfileId: 'one', profiles: [{ id: 'one', saveSlot: '2.sav' }, { id: 'two' }] },
+        environment: { saves: { files: stale } },
       },
-      modal: (_title, _description, html) => modals.push(html),
-      esc: String,
-      act: () => '',
-      hours: () => '',
-      when: () => '',
-    });
-  vm.runInContext(
-    source.slice(refModeStart, refModeEnd) +
-      source.slice(modalStart, modalEnd) +
-      source.slice(handleStart, switchStart) +
-      '  switch (action) {\n' +
-      source.slice(caseStart, caseEnd) +
-      '  }\n}',
-    context,
-  );
-  context.refresh = async () => {
-    await context.call('refresh');
-  };
+      {
+        overlay: { firstChild: null },
+        call: async (method) => {
+          assert.equal(method, 'refresh');
+          return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+        },
+        modal: (_title, _description, html) => modals.push(html),
+        act: () => '',
+      },
+    );
+  assert.equal(typeof context.saveSlotModal, 'function');
   return {
     context,
     pending,
@@ -111,10 +83,7 @@ function harness() {
   };
 }
 test('progress picker uses its own fresh scan when an overlapping refresh invalidates the shared refresh', async () => {
-  const h = harness(),
-    start = source.indexOf('async function refresh(background'),
-    end = source.indexOf('async function handle(', start);
-  vm.runInContext(source.slice(start, end), h.context);
+  const h = harness();
   const opening = h.open();
   assert.equal(h.pending.length, 1);
   h.context.refresh(true);
@@ -123,7 +92,7 @@ test('progress picker uses its own fresh scan when an overlapping refresh invali
   await opening;
   assert.equal(h.modals.length, 1);
   assert.doesNotMatch(h.modals[0], /<option value="3\.sav"/);
-  assert.equal(h.context.environment.saves.files, stale);
+  assert.equal(h.context.runtime.environment.saves.files, stale);
 });
 test('late progress-picker scan success or failure cannot reopen a replaced or left context', async () => {
   for (const reason of ['navigation', 'profile', 'overlay', 'handoff'])
@@ -131,10 +100,10 @@ test('late progress-picker scan success or failure cannot reopen a replaced or l
       const h = harness(),
         opening = h.open();
       assert.equal(h.pending.length, 1);
-      if (reason === 'navigation') h.context.handbookRequest++;
-      if (reason === 'profile') h.context.profileValue = { id: 'two' };
+      if (reason === 'navigation') h.context.runtime.handbookRequest++;
+      if (reason === 'profile') h.context.runtime.state.activeProfileId = 'two';
       if (reason === 'overlay') h.context.overlay.firstChild = { newModal: true };
-      if (reason === 'handoff') h.context.handbookSuspended = true;
+      if (reason === 'handoff') h.context.runtime.handbookSuspended = true;
       if (failure) h.pending[0].reject(new Error('late scan failure'));
       else h.pending[0].resolve({ saves: { files: fresh } });
       await opening;

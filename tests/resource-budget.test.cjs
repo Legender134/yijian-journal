@@ -204,35 +204,21 @@ test('several gift intents and crafting share physical stock, and a handled gift
   assert.equal(resourceBudget(p, ref).totals['10216'], 8);
 });
 
-function rendererReservations(p, index = { world: { quests: [] } }) {
-  const fs = require('node:fs'),
-    path = require('node:path'),
-    vm = require('node:vm');
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const section = (start, end) => {
-    const a = source.indexOf(start),
-      b = source.indexOf(end, a);
-    assert(a >= 0 && b > a);
-    return source.slice(a, b);
-  };
-  const context = { profile: () => p, gameIndex: index };
-  vm.createContext(context);
-  vm.runInContext(
-    "'use strict';\n" +
-      section('function planningTotals(', '\nconst latestReference') +
-      section('function reservableReference(', '\nfunction backupPreviewScope(') +
-      '\nthis.available = reservableReference;',
-    context,
-  );
-  return context.available;
+async function rendererReservations(p, index = { world: { quests: [] } }) {
+  const { createReferenceController } = await import('../src/renderer/controllers/reference-mode.js');
+  const { reservableReference } = createReferenceController({
+    state: { activeProfileId: p.id, profiles: [p] },
+    gameIndex: index,
+  });
+  return reservableReference;
 }
 
-test('repeated recipe previews keep cached reservations and shortage calculations intact', () => {
+test('repeated recipe previews keep cached reservations and shortage calculations intact', async () => {
   const p = { id: 'one' },
     ref = reference();
   ref.planning = { profileId: p.id, totals: { 10216: 9, 10246: 3, 10205: 3 } };
   const before = JSON.stringify(ref),
-    available = rendererReservations(p),
+    available = await rendererReservations(p),
     { recipePlan } = require('../src/core/game-data.cjs');
   Object.freeze(ref.planning.totals);
   for (const quantity of [1, 3, 1, 4, 3]) {
@@ -248,7 +234,7 @@ test('repeated recipe previews keep cached reservations and shortage calculation
   }
 });
 
-test('renderer reservation fallback retains completed-task filtering and unknown stock', () => {
+test('renderer reservation fallback retains completed-task filtering and unknown stock', async () => {
   const p = {
       id: 'one',
       reservations: { 10205: 1 },
@@ -271,7 +257,7 @@ test('renderer reservation fallback retains completed-task filtering and unknown
         ],
       },
     },
-    available = rendererReservations(p, index),
+    available = await rendererReservations(p, index),
     before = JSON.stringify({ p, ref });
   for (let i = 0; i < 3; i++)
     assert.equal(available(ref).metadata.inventory.find((item) => item.id === 10205).count, 2);

@@ -1,17 +1,15 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
+
 const path = require('node:path');
 const game = require('../src/data/game-index.json');
 const world = require('../src/data/world-index.json');
 const { applyEntryCommand, appendSystemEvent, validateEntries } = require('../src/core/event-journal.cjs');
 const { giftItemLabel, giftPersonLabel } = require('../src/core/gift-labels.cjs');
-const views = import(
-  require('node:url').pathToFileURL(path.join(__dirname, '../src/renderer/event-journal-views.js')).href
-);
 const time = '2026-10-09T08:00:00.000Z';
 const index = require('../src/core/game-data.cjs').encyclopedia();
+const views = import('../src/renderer/event-journal-views.js');
 const profile = () => ({ id: 'synthetic-profile', goals: [], journey: { gifts: [], todos: [] } });
 const context = (p = profile(), data = game) => ({ profile: p, game: data, world });
 const command = (links, extra = {}) => ({
@@ -685,11 +683,8 @@ test('legacy duplicate places stay unresolved in drafts, trash, history and newl
   );
   const draftViews = createIntentDraftViews({ ...helpers, placeLabel: placeChoiceLabel });
   const trashViews = createJourneyTrashViews({ ...helpers, placeLabel: placeChoiceLabel });
-  const app = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const body = app
-    .slice(app.indexOf('const protectionViews ='))
-    .match(/  name: \(id\) => \{([\s\S]*?)\n  \},\n\}\);/)[1];
-  const name = require('node:vm').runInNewContext('(id) => {' + body + '}', {
+  const { createReferenceController } = await import('../src/renderer/controllers/reference-mode.js');
+  const { protectionEntityName: name } = createReferenceController({
     gameIndex: index,
     catalog: { entries: [] },
   });

@@ -1,9 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict'),
-  fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
+  path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '..');
 const { compareRecords } = require(path.join(root, 'src/core/save-comparison.cjs')),
@@ -48,6 +46,11 @@ const compare = (a = {}, b = {}) =>
   compareRecords(record('1.sav', metadata(a)), record('2.sav', metadata(b)));
 const view = { query: '', questQuery: '', filter: 'all' };
 const firstGroup = (html) => html.match(/<details class="save-quests compare-([a-z]+)"( open)?>/)?.slice(1);
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 test('recipe-only differences are counted and opened before unchanged inventory, with exact recipe links', async () => {
   const v = await views(),
     learned = {},
@@ -145,29 +148,23 @@ test('missing selected slots stay explicitly named and disabled instead of falli
   assert.match(html, /<option value="2.sav" selected disabled>2.sav · 暂不可读/);
   assert.match(html, /所选进度暂不可读/);
 });
-const renderer = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
-function section(a, b) {
-  const start = renderer.indexOf(a),
-    end = renderer.indexOf(b, start);
-  assert(start >= 0 && end > start);
-  return renderer.slice(start, end);
-}
-function context() {
-  const c = vm.createContext({
-    environment: { saves: { files: [record('1.sav', metadata()), record('2.sav', metadata())] } },
-    comparisonState: null,
-    currentDrawer: null,
-    detailRequest: 0,
-    gameIndex: index,
-    comparisonViews: { shell: (_files, v) => v, populate: () => {} },
-    rememberDrawer: (v) => {
-      c.currentDrawer = v;
+function context(refresh) {
+  const c = createRendererFixture(
+    {
+      environment: { saves: { files: [record('1.sav', metadata()), record('2.sav', metadata())] } },
+      gameIndex: index,
     },
-    showOverlay: (v) => {
-      c.rendered = v;
+    {
+      refresh,
+      comparisonViews: { shell: (_files, v) => v, populate: () => {} },
+      rememberDrawer: (v) => {
+        c.runtime.currentDrawer = v;
+      },
+      showOverlay: (v) => {
+        c.rendered = v;
+      },
     },
-  });
-  vm.runInContext(section('function showComparison(', '\nasync function readComparison('), c);
+  );
   return c;
 }
 test('reopening or refreshing a comparison preserves the exact pair, search and filter, invalidating results if a slot disappears', () => {
@@ -181,42 +178,37 @@ test('reopening or refreshing a comparison preserves the exact pair, search and 
       result: { left: { name: '1.sav' }, right: { name: '2.sav' } },
     };
   c.showComparison('', prior);
-  assert.equal(c.comparisonState.left, '1.sav');
-  assert.equal(c.comparisonState.result, prior.result);
-  c.environment.saves.files = [record('3.sav', metadata())];
+  assert.equal(c.runtime.comparisonState.left, '1.sav');
+  assert.equal(c.runtime.comparisonState.result, prior.result);
+  c.runtime.environment.saves.files = [record('3.sav', metadata())];
   c.showComparison('', prior);
-  assert.equal(c.comparisonState.left, '1.sav');
-  assert.equal(c.comparisonState.right, '2.sav');
-  assert.equal(c.comparisonState.query, '剑');
-  assert.equal(c.comparisonState.filter, 'less');
-  assert.equal(c.comparisonState.result, null);
+  assert.equal(c.runtime.comparisonState.left, '1.sav');
+  assert.equal(c.runtime.comparisonState.right, '2.sav');
+  assert.equal(c.runtime.comparisonState.query, '剑');
+  assert.equal(c.runtime.comparisonState.filter, 'less');
+  assert.equal(c.runtime.comparisonState.result, null);
   assert.notEqual(prior.result, null);
-  c.environment.saves.files = [];
+  c.runtime.environment.saves.files = [];
   c.showComparison('', prior);
-  assert.equal(c.comparisonState.right, '2.sav');
+  assert.equal(c.runtime.comparisonState.right, '2.sav');
   assert.throws(() => c.showComparison(), /至少一份/);
 });
 test('a delayed slot refresh cannot reopen a comparison after navigation, and a current refresh clears stale results', async () => {
-  const c = context(),
+  let release;
+  const c = context(() => new Promise((resolve) => (release = resolve))),
     prior = { ...view, left: '1.sav', right: '2.sav', result: {} };
   c.showComparison('', prior);
-  let release;
-  c.refresh = () => new Promise((r) => (release = r));
-  const code =
-    '(async()=>{switch("compare-refresh"){' +
-    section("    case 'compare-refresh':", "    case 'compare-filter':") +
-    '}})()';
-  const pending = vm.runInContext(code, c);
-  c.currentDrawer = { type: 'database' };
-  c.detailRequest++;
+  const pending = c.handle('compare-refresh');
+  c.runtime.currentDrawer = { type: 'database' };
+  c.runtime.detailRequest++;
   release();
   await pending;
-  assert.equal(c.currentDrawer.type, 'database');
+  assert.equal(c.runtime.currentDrawer.type, 'database');
   c.showComparison('', prior);
-  const current = vm.runInContext(code, c);
+  const current = c.handle('compare-refresh');
   release();
   await current;
-  assert.equal(c.currentDrawer.type, 'comparison');
-  assert.equal(c.comparisonState.left, '1.sav');
-  assert.equal(c.comparisonState.result, null);
+  assert.equal(c.runtime.currentDrawer.type, 'comparison');
+  assert.equal(c.runtime.comparisonState.left, '1.sav');
+  assert.equal(c.runtime.comparisonState.result, null);
 });

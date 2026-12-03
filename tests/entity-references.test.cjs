@@ -1,23 +1,13 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path');
 const { encyclopedia } = require('../src/core/game-data.cjs');
 const { flowSnapshot } = require('../src/core/flow.cjs');
-const url = (name) => {
-  let source = fs.readFileSync(path.join(__dirname, '../src/renderer', name), 'utf8');
-  source = source.replace(
-    /from '(\.\.?\/[^']+)'/g,
-    (_, dependency) => 'from ' + JSON.stringify(url(path.posix.join(path.posix.dirname(name), dependency))),
-  );
-  return 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-};
 const loaded = Promise.all([
-  import(url('entity-catalog.js')),
-  import(url('entity-references.js')),
-  import(url('entity-detail-views.js')),
-  import(url('flow-views.js')),
+  import('../src/renderer/entity-catalog.js'),
+  import('../src/renderer/entity-references.js'),
+  import('../src/renderer/entity-detail-views.js'),
+  import('../src/renderer/flow-views.js'),
 ]);
 const esc = (value) =>
   String(value ?? '').replace(
@@ -32,6 +22,12 @@ const factory = (createEntityReferences, index) =>
     icon: esc,
     qualityText: { html: (_, text) => text },
   });
+
+let createRendererFixture, installEntityPreviews;
+test.before(async () => {
+  ({ installEntityPreviews } = await import('../src/renderer/entity-references.js'));
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
 
 test('NPC previews use their exact saved or live cohort across catalogue, flow and detail contexts', async () => {
   const [, { createEntityReferences }] = await loaded;
@@ -61,33 +57,23 @@ test('NPC previews use their exact saved or live cohort across catalogue, flow a
   const empty = makeReference('1.sav', 'a'.repeat(64), []);
   const remaining = makeReference('2.sav', 'b'.repeat(64), [{ id: 100034, count: 2 }]);
   const before = JSON.stringify({ empty, remaining });
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const at = source.indexOf('  context: async (target) => {', source.indexOf('const entityPreviews'));
-  const end = source.indexOf('\n  },\n});', at);
-  const state = {
-    currentDrawer: null,
-    referenceSave: empty,
-    referenceSaveName: empty.name,
-    referenceFollow: false,
-    worldView: { reference: empty },
-    route: 'database',
-    defaultFollow: () => false,
-    defaultReference: () => empty.name,
-    currentFlow: () => ({ reference: empty, active: [] }),
-    entityPreviewReference: null,
-    environment: { saves: { files: [empty, remaining] } },
-    call: async (_method, name) => (name === empty.name ? empty : remaining),
-  };
-  const context = require('node:vm').runInNewContext(
-    source.slice(
-      source.indexOf('function followsLiveWorld()'),
-      source.indexOf('async function showWorldDetail('),
-    ) +
-      '\n(' +
-      source.slice(at + '  context: '.length, end + 4) +
-      ')',
-    state,
+  const state = createRendererFixture(
+    {
+      referenceSave: empty,
+      referenceSaveName: empty.name,
+      referenceFollow: false,
+      worldView: { reference: empty },
+      route: 'database',
+      environment: { saves: { files: [empty, remaining] } },
+    },
+    {
+      defaultFollow: () => false,
+      defaultReference: () => empty.name,
+      currentFlow: () => ({ reference: empty, active: [] }),
+      call: async (_method, name) => (name === empty.name ? empty : remaining),
+    },
   );
+  const context = state.createEntityPreviewContext;
   const target = { dataset: { action: 'database-detail', id: 'npc-10038' }, closest: () => null };
   const preview = async () => references.preview('npc-10038', await context(target));
   for (const drawer of [
@@ -97,16 +83,16 @@ test('NPC previews use their exact saved or live cohort across catalogue, flow a
     { type: 'database' },
     { type: 'world-quest' },
   ]) {
-    state.currentDrawer = drawer;
+    state.runtime.currentDrawer = drawer;
     assert.match(await preview(), /暂无可取私物/);
     assert.doesNotMatch(await preview(), /固定私物/);
   }
-  state.currentDrawer = null;
+  state.runtime.currentDrawer = null;
   target.closest = () => true;
   assert.match(await preview(), /暂无可取私物/, 'flow previews use the exact verified saved hash');
   target.closest = () => null;
   state.defaultFollow = () => true;
-  state.referenceFollow = true;
+  state.runtime.referenceFollow = true;
   state.defaultReference = () => remaining.name;
   state.currentFlow = () => ({ reference: remaining, liveReference: null });
   assert.match(await preview(), /剩余私物 1 种/, 'after live withdrawal the latest saved bag is used');
@@ -116,9 +102,13 @@ test('NPC previews use their exact saved or live cohort across catalogue, flow a
   });
   assert.match(await preview(), /暂无可取私物/, 'an explicit live cohort takes priority over saved state');
   state.defaultFollow = () => false;
-  state.referenceFollow = false;
+  state.runtime.referenceFollow = false;
   state.defaultReference = () => '';
-  assert.doesNotMatch(await preview(), /暂无可取私物|剩余私物/, 'lookup-only mode cannot borrow either cohort');
+  assert.doesNotMatch(
+    await preview(),
+    /暂无可取私物|剩余私物/,
+    'lookup-only mode cannot borrow either cohort',
+  );
   assert.match(await preview(), /固定私物/);
   assert.equal(JSON.stringify({ empty, remaining }), before);
 });
@@ -649,10 +639,7 @@ test('current journal associations use shared entity artwork and previews withou
 });
 
 test('static archive buttons retain canonical artwork, identity and item quality without changing the archive action', async () => {
-  const { pathToFileURL } = require('node:url');
-  const { createEntityReferences } = await import(
-    pathToFileURL(path.join(__dirname, '../src/renderer/entity-references.js')).href
-  );
+  const [, { createEntityReferences }] = await loaded;
   const refs = createEntityReferences({
     index: () => ({
       entries: [{ id: 'item-100', name: '一转血气丹', kind: '物品', quality: '绿' }],
@@ -672,16 +659,13 @@ test('static archive buttons retain canonical artwork, identity and item quality
 });
 
 function previewEvents(context = async () => ({})) {
-  const vm = require('node:vm');
   const listeners = new Map(),
     timers = new Map(),
     nodes = [];
   let now = 0,
     nextTimer = 0,
     observe,
-    afterReplace,
-    nextScope;
-  const folds = { scope: 'synthetic' };
+    afterReplace;
   const element = (parent = null) => {
     const node = {
       parent,
@@ -771,60 +755,45 @@ function previewEvents(context = async () => ({})) {
     createElement: () => panel,
   };
   const window = { ...eventTarget('window'), innerHeight: 500 };
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/entity-references.js'), 'utf8');
-  const install = vm.runInNewContext(
-    '(' + source.slice(source.indexOf('export function installEntityPreviews')).replace('export ', '') + ')',
-    {
-      setTimeout(callback, delay) {
-        const id = ++nextTimer;
-        timers.set(id, { callback, at: now + delay });
-        return id;
-      },
-      clearTimeout: (id) => timers.delete(id),
-      MutationObserver: class {
-        constructor(callback) {
-          observe = callback;
-        }
-        observe() {}
-      },
+  const previews = installEntityPreviews({
+    setTimeout(callback, delay) {
+      const id = ++nextTimer;
+      timers.set(id, { callback, at: now + delay });
+      return id;
     },
-  );
-  const previews = install({
+    clearTimeout: (id) => timers.delete(id),
+    MutationObserver: class {
+      constructor(callback) {
+        observe = callback;
+      }
+      observe() {}
+    },
     document,
     window,
     references: { preview: (id, details) => id + (details?.label ? ' ' + details.label : '') },
     context,
   });
-  const appSource = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const renderStart = appSource.indexOf('function render(');
-  const render = vm.runInNewContext(
-    '(' + appSource.slice(renderStart, appSource.indexOf('\nfunction intentDraftBanner', renderStart)) + ')',
+  const profile = { id: 'synthetic' };
+  const { render, captureDetailFolds } = createRendererFixture(
     {
       catalog: {},
-      state: {},
-      composing: false,
+      state: { settings: {} },
       compact: true,
-      handbookSuspended: false,
-      companionMode: 'expanded',
-      document,
-      root,
-      entityPreviews: previews,
-      currentFlow: () => ({ decisions: [] }),
-      dockLiveChoice: () => {},
-      captureIntentDrafts() {},
-      profile: () => ({ id: 'synthetic' }),
-      captureDetailFolds: () => {
-        if (nextScope) folds.scope = nextScope;
-        return new Map();
-      },
-      detailFolds: folds,
       companionMaterialFolds: { profileId: null, values: new Map() },
+    },
+    {
+      doc: document,
+      root,
+      overlay,
+      entityPreviews: previews,
+      captureIntentDrafts() {},
+      profile: () => profile,
       compactPage: () => '',
       availableIntentDrafts: () => [],
-      route: 'home',
       syncItineraryIntentEditors() {},
     },
   );
+  captureDetailFolds(false);
   return {
     document,
     window,
@@ -834,9 +803,9 @@ function previewEvents(context = async () => ({})) {
     previews,
     redraw(replace = null, scope = null) {
       afterReplace = replace;
-      nextScope = scope;
+      if (scope) profile.id = scope;
       render(true);
-      afterReplace = nextScope = null;
+      afterReplace = null;
       observe();
     },
     entry(parent = overlay) {

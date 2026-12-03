@@ -3,21 +3,18 @@ const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
   path = require('node:path'),
-  os = require('node:os'),
-  vm = require('node:vm');
+  os = require('node:os');
 const root = path.resolve(__dirname, '..');
 const { Timeline } = require(path.join(root, 'src/core/timeline.cjs'));
 const { Activity } = require(path.join(root, 'src/core/activity.cjs'));
 const { syntheticSave } = require(path.join(root, 'tests/fixtures.cjs'));
 const { registerBridgeHandlers } = require('../src/main/ipc-bridge-handlers.cjs');
 const { registeredHandler } = require('./main-ipc-fixture.cjs');
-const rendererSource = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
-function section(source, start, end) {
-  const a = source.indexOf(start),
-    b = source.indexOf(end, a);
-  assert(a >= 0 && b > a);
-  return source.slice(a, b);
-}
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-bookmark-draft-'));
   t.after(() => {
@@ -47,61 +44,51 @@ function setup(t) {
     '#timeline-note': { value: draft.note },
     '#node-draft-status': {},
   };
-  const context = vm.createContext({
-    currentDrawer: {
-      type: 'timeline',
-      data: {
-        record: timeline.inspect(record.id).record,
-        draft: { ...draft },
-        observedDraft: activity.get().drafts[record.id],
+  const context = createRendererFixture(
+    {
+      currentDrawer: {
+        type: 'timeline',
+        data: {
+          record: timeline.inspect(record.id).record,
+          draft: { ...draft },
+          observedDraft: activity.get().drafts[record.id],
+        },
+      },
+      environment: { activity: activity.get() },
+    },
+    {
+      doc: { querySelector: (selector) => inputs[selector] },
+      overlay: { querySelectorAll: () => [] },
+      toast: () => {},
+      render: () => {},
+      nodeControlsDisabled: () => {},
+      timelineViews: { preview: (value) => value },
+      showOverlay: () => {},
+      rememberDrawer: (value) => {
+        context.runtime.currentDrawer = value;
+      },
+      call: async (method, id, value, expected, expectedDraft) => {
+        if (method === 'nodeDraft') {
+          if (value != null) timeline.checkNodeVersion(id, expected);
+          activity.draft(id, value, expectedDraft);
+          return activity.get();
+        }
+        if (method === 'timelineUpdate') return update({}, id, value, expected, expectedDraft);
+        if (method === 'timelineInspect')
+          return {
+            ...timeline.inspect(id),
+            draft: activity.get().drafts[id],
+            observedDraft: activity.get().drafts[id] || null,
+          };
+        throw Error('Unexpected API ' + method);
       },
     },
-    document: { querySelector: (selector) => inputs[selector] },
-    overlay: { querySelectorAll: () => [] },
-    environment: { activity: activity.get() },
-    nodeDraftQueue: Promise.resolve(),
-    pendingNodeDrafts: new Map(),
-    pendingNodeDraftBases: new Map(),
-    pendingNodeDraftOwners: new Map(),
-    refreshingTimelineNodes: new Set(),
-    compact: false,
-    handbookSuspended: false,
-    submittingNodes: new Set(),
-    toast: () => {},
-    render: () => {},
-    nodeControlsDisabled: () => {},
-    timelineViews: { preview: (value) => value },
-    showOverlay: () => {},
-    rememberDrawer: (value) => {
-      context.currentDrawer = value;
-    },
-    call: async (method, id, value, expected, expectedDraft) => {
-      if (method === 'nodeDraft') {
-        if (value != null) timeline.checkNodeVersion(id, expected);
-        activity.draft(id, value, expectedDraft);
-        return activity.get();
-      }
-      if (method === 'timelineUpdate') return update({}, id, value, expected, expectedDraft);
-      if (method === 'timelineInspect')
-        return {
-          ...timeline.inspect(id),
-          draft: activity.get().drafts[id],
-          observedDraft: activity.get().drafts[id] || null,
-        };
-      throw Error('Unexpected API ' + method);
-    },
-  });
-  vm.runInContext(
-    section(rendererSource, 'function removePendingNodeDraft(', '\nfunction nodeControlsDisabled('),
-    context,
   );
-  vm.runInContext(section(rendererSource, 'function captureNodeDraft()', '\nconst orderedGoals'), context);
-  const branch = section(rendererSource, "    case 'timeline-bookmark':", "    case 'shortcuts-save':");
   const act = async (action, retain = false) => {
-    context.action = action;
-    context.id = record.id;
-    context.target = { dataset: retain ? { retain: 'true' } : {} };
-    await vm.runInContext('(async () => { switch (action) {\n' + branch + '\n} })()', context);
+    await context.handle(action, record.id, {
+      dataset: retain ? { retain: 'true' } : {},
+      closest: () => null,
+    });
     assert.deepEqual(fs.readFileSync(path.join(saves, '1.sav')), bytes);
     return timeline.inspect(record.id).record;
   };
@@ -117,7 +104,7 @@ test('bookmark toggles preserve the separate unsaved name and note through persi
     const restored = new Activity(s.dir).get().drafts[s.record.id];
     assert.equal(restored.label, s.draft.label);
     assert.equal(restored.note, s.draft.note);
-    assert.equal(s.context.currentDrawer.data.draft.label, s.draft.label);
+    assert.equal(s.context.runtime.currentDrawer.data.draft.label, s.draft.label);
   }
 });
 test('explicit name and note save commits that draft and then clears its recovery copy', async (t) => {
@@ -127,7 +114,7 @@ test('explicit name and note save commits that draft and then clears its recover
   assert.equal(record.note, s.draft.note);
   assert.equal(record.bookmarked === true || (record.kind === 'manual' && record.bookmarked !== false), true);
   assert.equal(new Activity(s.dir).get().drafts[s.record.id], undefined);
-  assert.equal(s.context.currentDrawer.data.draft, undefined);
+  assert.equal(s.context.runtime.currentDrawer.data.draft, undefined);
 });
 test('save and bookmark explicitly commits both edits and long-term retention', async (t) => {
   const s = setup(t);

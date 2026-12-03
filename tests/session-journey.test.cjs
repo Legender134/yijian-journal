@@ -102,9 +102,7 @@ test('ambiguous legacy place records remain editable without assigning a differe
   const { createJourneyViews } = await import(
     pathToFileURL(path.join(__dirname, '../src/renderer/journey-views.js')).href
   );
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const a = source.indexOf('function journeyDialog('),
-    b = source.indexOf('async function loadProtectionList(', a);
+  const { createPageViewsController } = await import('../src/renderer/controllers/page-views.js');
   for (const placeId of ['place-96', 'place-97']) {
     const p = profile();
     const record = { placeId, note: '原地点备注', done: false, favorite: true };
@@ -126,27 +124,23 @@ test('ambiguous legacy place records remain editable without assigning a differe
     views.page(plan, { query: '', completed: true }, { world, entries: game.entries });
     assert.ok(controls.some((button) => button.action === 'journey-place-dialog' && button.id === placeId));
     const dialogs = [];
-    const ctx = {
+    const runtime = { gameIndex: { world } };
+    const ctx = createPageViewsController(runtime, {
       profile: () => p,
-      gameIndex: { world },
-      journeyDraft: null,
-      esc: String,
       act: (action) => action,
       modal: (...args) => dialogs.push(args),
       activateIntentEditor() {},
       overlay: { querySelector: () => ({ classList: { add() {} } }) },
-      document: { querySelector: () => null },
-    };
-    require('node:vm').createContext(ctx);
-    require('node:vm').runInContext(source.slice(a, b) + '\nthis.open = journeyDialog;', ctx);
-    ctx.open('place', placeId);
+      doc: { querySelector: () => null },
+    });
+    ctx.journeyDialog('place', placeId);
     assert.equal(dialogs[0][0], '编辑原地点记录');
     assert.match(dialogs[0][2], /原地点备注/);
     assert.match(dialogs[0][3], /journey-intent-remove/);
-    assert.equal(ctx.journeyDraft.placeId, placeId);
+    assert.equal(runtime.journeyDraft.placeId, placeId);
     assert.deepEqual(p.journey.places, [record]);
     p.journey.places = [];
-    assert.throws(() => ctx.open('place', placeId), /具体地点/);
+    assert.throws(() => ctx.journeyDialog('place', placeId), /具体地点/);
   }
 });
 

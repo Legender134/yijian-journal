@@ -2,9 +2,7 @@
 const loadRenderer = require('./renderer-module.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
+
 const catalog = require('../src/data/catalog.cjs');
 const { encyclopedia } = require('../src/core/game-data.cjs');
 
@@ -14,10 +12,6 @@ const esc = (value) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const referencesModule = loadRenderer('entity-references.js');
-const app = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-const start = app.indexOf('function showDetail(');
-const end = app.indexOf('function modal(', start);
-assert(start >= 0 && end > start, 'guide detail renderer exists');
 
 async function harness({ record, index = encyclopedia(), spoiler = 'details', saved = {} } = {}) {
   const { createEntityReferences } = await referencesModule;
@@ -34,38 +28,33 @@ async function harness({ record, index = encyclopedia(), spoiler = 'details', sa
   const profile = { checks: {}, favorites: [], ...saved };
   const button = (action, label, cls = '', id = '') =>
     `<button class="${esc(cls)}" data-action="${esc(action)}" data-id="${esc(id)}">${label}</button>`;
-  const context = {
-    catalog,
-    entityReferences,
-    entry: (id) => entries.find((row) => row.id === id),
-    source: (id) => catalog.sources.find((row) => row.id === id),
-    profile: () => profile,
-    state: { settings: { spoiler } },
-    currentDrawer: null,
-    drawerId: null,
-    revealed: false,
-    esc,
-    icon: () => '',
-    act: button,
-    iconButton: (action, _icon, label, id, cls) => button(action, esc(label), cls, id),
-    pill: (label) => `<span>${esc(label)}</span>`,
-    notice: (label) => `<aside>${esc(label)}</aside>`,
-    rememberDrawer: (value) => {
-      context.currentDrawer = value;
+  const { createRendererFixture } = await import('./renderer-fixture.mjs');
+  const context = createRendererFixture(
+    { catalog, state: { settings: { spoiler } } },
+    {
+      entityReferences,
+      entry: (id) => entries.find((row) => row.id === id),
+      source: (id) => catalog.sources.find((row) => row.id === id),
+      profile: () => profile,
+      act: button,
+      icon: () => '',
+      iconButton: (action, _icon, label, id, cls) => button(action, esc(label), cls, id),
+      rememberDrawer: (value) => {
+        context.runtime.currentDrawer = value;
+      },
+      showOverlay: (html, drawer) => {
+        context.html = html;
+        context.isDrawer = drawer;
+      },
     },
-    showOverlay: (html, drawer) => {
-      context.html = html;
-      context.isDrawer = drawer;
-    },
-  };
-  vm.createContext(context);
-  vm.runInContext(app.slice(start, end) + '\nthis.open = showDetail;', context);
+  );
+  assert.equal(typeof context.showDetail, 'function', 'guide detail renderer exists');
   return context;
 }
 
 test('public curated guide titles, locations and revealed steps use shared entity links', async () => {
   const view = await harness();
-  view.open('wei-training');
+  view.showDetail('wei-training');
   const title = view.html.match(/<h1>([\s\S]*?)<\/h1>/)[1];
   const location = view.html.match(/<div class="row small muted">([\s\S]*?)<\/div>/)[1];
   const steps = view.html.match(/<ol class="steps">([\s\S]*?)<\/ol>/)[1];
@@ -102,7 +91,7 @@ test('guide prose safely escapes HTML and leaves unknown names plain while retai
       world: { maps: [{ id: 'place-5', key: 'synthetic', name: '阎浮镇' }], quests: [] },
     },
   });
-  view.open(record.id);
+  view.showDetail(record.id);
   const hint = view.html.match(/<p class="intro">([\s\S]*?)<\/p>/)[1];
   const steps = view.html.match(/<ol class="steps">([\s\S]*?)<\/ol>/)[1];
   assert.doesNotMatch(view.html, /<(?:script|img|iframe|svg)\b/);
@@ -129,7 +118,7 @@ test('folded guide metadata keeps sources reachable and preserves checkpoints, s
     spoiler: 'hints',
     saved: { checks: { [record.id]: 'done' }, favorites: [record.id] },
   });
-  view.open(record.id);
+  view.showDetail(record.id);
   const metadata = view.html.match(
     /<details\b([^>]*)><summary>资料来源与参考阶段<\/summary>([\s\S]*?)<\/details>/,
   );
@@ -148,7 +137,7 @@ test('folded guide metadata keeps sources reachable and preserves checkpoints, s
   assert.match(actions, /data-action="favorite"[^>]*>取消收藏/);
   assert.match(actions, /data-action="skip"/);
   assert.match(mainContent, /data-action="detail" data-id="wei-huo"/);
-  view.open(record.id, true, true);
+  view.showDetail(record.id, true, true);
   assert.match(view.html, /<ol class="steps">/);
   assert.match(view.html, /data-entity-id="item-10248"/);
   assert.doesNotMatch(view.html, /data-action="reveal"/);
@@ -157,6 +146,7 @@ test('folded guide metadata keeps sources reachable and preserves checkpoints, s
 test('curated checklist, index cards and favorites keep entity previews available before opening a guide', async () => {
   const view = await harness({ saved: { favorites: ['wei-training'], goals: [] } });
   const entry = catalog.entries.find((row) => row.id === 'wei-training');
+  Object.assign(view.runtime, { compact: false });
   Object.assign(view, {
     gameImages: { person: () => '' },
     kindIcon: () => 'book',
@@ -166,18 +156,9 @@ test('curated checklist, index cards and favorites keep entity previews availabl
     goalDone: () => false,
     goalRow: () => '',
     noteBlock: () => '',
-    compact: false,
     empty: () => '',
   });
-  for (const [name, endName] of [
-    ['checkRow', 'pageActions'],
-    ['entryRow', 'matchesQuery'],
-    ['entryCard', 'itemGoal'],
-    ['goalsPage', 'nodeDraftPanel'],
-  ]) {
-    const start = app.indexOf('function ' + name + '(');
-    const end = app.indexOf('function ' + endName + '(', start);
-    vm.runInContext(app.slice(start, end), view);
+  for (const name of ['checkRow', 'entryRow', 'entryCard', 'goalsPage']) {
     const html = name === 'goalsPage' ? view[name]() : view[name](entry);
     for (const id of ['npc-10047', 'place-58', 'place-41'])
       assert(html.includes('data-entity-id="' + id + '"'), name + ': ' + id);
