@@ -159,7 +159,7 @@ test('initial NPC previews and the related-task list retain the live cohort thro
   const initial = await ctx.preview(target('npc-10221'));
   assert.equal(initial.reference, flow.liveReference);
   assert.equal(initial.npcProgress, flow.duels.progress);
-  assert.match(references.preview('npc-10221', initial), /私物已清空/);
+  assert.match(references.preview('npc-10221', initial), /暂无可取私物/);
   assert.doesNotMatch(references.preview('npc-10221', initial), /固定私物/);
   ctx.currentDrawer = { type: 'timeline' };
   assert.equal(

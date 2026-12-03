@@ -36,7 +36,7 @@ test('any explicitly recorded Wudang entry gate closes the Lotus pickup window, 
     assert.equal(row.deadlineReached, true, `recorded gate ${step}`);
     assert.equal(row.failed, false, 'closing pickup does not assert that the task failed');
     assert(!flow.opportunities.some((row) => row.id === 'lotus-meeting'));
-    assert.match(warning.message, /山门剧情已推进.*接取窗口已关闭/);
+    assert.match(warning.message, /相关进度已有记录，这处湖中入口的默认条件不再满足/);
     assert.doesNotMatch(warning.message, /是否仍可接取|正式拜入/);
   }
 });
@@ -68,7 +68,7 @@ test('an explicitly recorded lake encounter is not offered again or falsely mark
       assert.equal(lotus(flow).done, false);
       assert.equal(lotus(flow).failed, false);
       assert(!flow.opportunities.some((row) => row.id === 'lotus-meeting'));
-      assert.match(flow.warnings.find((row) => row.id === 'lotus-meeting').message, /已有触发记录/);
+      assert.match(flow.warnings.find((row) => row.id === 'lotus-meeting').message, /这处湖中入口的默认条件不再满足；请核对任务状态与剧情/);
       assert.doesNotMatch(flow.warnings.find((row) => row.id === 'lotus-meeting').message, /山门剧情已推进/);
     }
   }

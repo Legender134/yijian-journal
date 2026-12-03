@@ -98,29 +98,58 @@ test('NPC previews use their exact saved or live cohort across catalogue, flow a
     { type: 'world-quest' },
   ]) {
     state.currentDrawer = drawer;
-    assert.match(await preview(), /私物已清空/);
+    assert.match(await preview(), /暂无可取私物/);
     assert.doesNotMatch(await preview(), /固定私物/);
   }
   state.currentDrawer = null;
   target.closest = () => true;
-  assert.match(await preview(), /私物已清空/, 'flow previews use the exact verified saved hash');
+  assert.match(await preview(), /暂无可取私物/, 'flow previews use the exact verified saved hash');
   target.closest = () => null;
   state.defaultFollow = () => true;
   state.referenceFollow = true;
   state.defaultReference = () => remaining.name;
   state.currentFlow = () => ({ reference: remaining, liveReference: null });
-  assert.match(await preview(), /私物还剩 1 种/, 'after live withdrawal the latest saved bag is used');
+  assert.match(await preview(), /剩余私物 1 种/, 'after live withdrawal the latest saved bag is used');
   state.currentFlow = () => ({
     liveReference: { origin: 'live', metadata: {} },
     duels: { progress: empty.metadata.npcProgress },
   });
-  assert.match(await preview(), /私物已清空/, 'an explicit live cohort takes priority over saved state');
+  assert.match(await preview(), /暂无可取私物/, 'an explicit live cohort takes priority over saved state');
   state.defaultFollow = () => false;
   state.referenceFollow = false;
   state.defaultReference = () => '';
-  assert.doesNotMatch(await preview(), /私物已清空|私物还剩/, 'lookup-only mode cannot borrow either cohort');
+  assert.doesNotMatch(await preview(), /暂无可取私物|剩余私物/, 'lookup-only mode cannot borrow either cohort');
   assert.match(await preview(), /固定私物/);
   assert.equal(JSON.stringify({ empty, remaining }), before);
+});
+
+test('NPC hover shows a proven blocker before an unread menu and keeps fixed-menu qualifications', async () => {
+  const [, { createEntityReferences }] = await loaded;
+  const refs = factory(createEntityReferences, encyclopedia());
+  const { enrich } = require('../src/core/game-data.cjs');
+  const preview = (id, rawFriendliness) => {
+    const { npcProgress } = enrich({
+      quests: [],
+      combat: {
+        origin: 'live',
+        player: { attributes: { 44: 100 }, skills: [] },
+        npcStates: [{ id, rawFriendliness, attributes: {}, inventory: [], skills: [] }],
+      },
+    });
+    return refs.preview('npc-' + id, { npcProgress });
+  };
+  const low = preview(10016, 0);
+  assert.match(low, /比武：比武好感 20（当前 0）/);
+  assert.doesNotMatch(low, /比武：当前入口待确认/);
+  assert.match(preview(10016, 70), /比武：当前入口待确认/);
+  assert.match(preview(10016, 100), /赠礼：好感已满/);
+  const fixed = preview(10011, 0);
+  assert.match(fixed, /赠礼、请教：固定资料无常规入口，当前情况待确认/);
+  assert.match(fixed, /比武：比武好感 20（当前 0）/);
+  const fullGiftNoMenu = preview(5015, 100);
+  assert.match(fullGiftNoMenu, /赠礼：固定资料无常规入口，当前情况待确认/);
+  assert.match(fullGiftNoMenu, /赠礼：好感已满，常规赠礼受限/);
+  assert.doesNotMatch(fullGiftNoMenu, /比武：当前入口待确认/);
 });
 const fixture = () => ({
   entries: [

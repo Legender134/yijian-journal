@@ -134,7 +134,7 @@ test('all 45 named roots are current risks only at root step1, including when a 
             [id],
           );
           assert(warning(flow, spec).compactWarning.includes(warning(flow, spec).affectedTasks[0].name));
-          assert.match(warning(flow, spec).affectedTasks[0].effect, /正常晋升结算.*失败/);
+          assert.match(warning(flow, spec).affectedTasks[0].effect, /晋升相关结算可能使进行中的.*失败/);
         }
         assert.equal(JSON.stringify(ref), before, 'projection never mutates synthetic quest records');
       }
@@ -305,7 +305,8 @@ test('Lv Xianer departure attaches only to the step1 Four Families root and neve
     const row = warning(flow, spec);
     assert(row);
     assert.equal(JSON.stringify(row.affectedTasks).includes('吕仙儿'), step === 1);
-    assert.equal(row.compactWarning.includes('吕仙儿离队'), step === 1);
+    if (step === 1) assert.match(row.compactWarning, /吕仙儿可能离队/);
+    else assert.doesNotMatch(row.compactWarning, /吕仙儿/);
     assert(!/永久无法招募|未证明/.test(JSON.stringify(row)));
   }
 });
@@ -314,7 +315,9 @@ test('elite and chief pickup references state the separately proved active-root 
   for (const rule of guide.rules.filter((r) => /^(elite|chief)-pickup-/.test(r.id))) {
     const effect = rule.advanceEffects[0];
     assert.equal(effect.scope, 'accept');
-    assert.match(effect.acceptedEffect, /进行中的.*会在.*晋升正常结算时失败；请先完成/);
+    assert.match(effect.acceptedEffect, rule.id.startsWith('elite')
+      ? /精英晋升结算可能使进行中的.*失败；可先完成/
+      : /进行中的.*会在首座晋升正常结算时失败；请先完成/);
     assert(
       !/没有证明.*失败|已接任务保留原状态|这不表示已接任务失败|已接的当前轮次不据此判失败/.test(
         JSON.stringify(rule),
@@ -328,8 +331,21 @@ test('elite and chief pickup references state the separately proved active-root 
     ]).guide.find((r) => r.id === rule.id);
     assert.equal(projected.affectedTasks[0].effect, effect.acceptedEffect);
   }
-  for (const rule of guide.rules.filter((r) => !/^(elite|chief)-pickup-/.test(r.id)))
+  const spiderId = 'tongan-spider-delivery';
+  for (const rule of guide.rules.filter((r) => !/^(elite|chief)-pickup-/.test(r.id) && r.id !== spiderId))
     for (const effect of rule.advanceEffects || []) assert.equal(effect.acceptedEffect, undefined, rule.id);
+  for (const entries of [[[17020, 1]], [[16307, 1], [17020, 1]], [[16307, 2], [17020, 1]]]) {
+    const blocked = flowSnapshot(profile, reference(entries));
+    assert(!blocked.advice.some((r) => r.id === spiderId), JSON.stringify(entries));
+  }
+  const spiderFlow = flowSnapshot(profile, reference([[16307, 4], [17020, 1]]));
+  assert(spiderFlow.advice.some((r) => r.id === spiderId));
+  const spider = spiderFlow.guide.find((r) => r.id === spiderId);
+  const authored = guide.rules.find((r) => r.id === spiderId).advanceEffects[0];
+  assert.equal(authored.progressQuestId, 17020);
+  assert.equal(authored.acceptedEffect, '已有相关记录，请核对后续剧情和背包。');
+  assert.equal(spider.state, 'active');
+  assert.equal(spider.affectedTasks[0].effect, authored.acceptedEffect);
   const root = 11945;
   const make = (effect) =>
     createFlowProjector({
@@ -362,7 +378,7 @@ test('future challenge effects keep their exact pickup step while active-root ri
   assert(next);
   assert.equal(next.pickupRetired, false);
   assert.equal(next.affectedTasks[0].questId, 13826);
-  assert.match(next.affectedTasks[0].effect, /这一轮尚未接取.*不再满足接取条件/);
+  assert.match(next.affectedTasks[0].effect, /这一轮尚未接取.*不再满足默认接取条件/);
   assert.equal(
     next.affectedTasks[0].effect,
     guide.rules.find((r) => r.id === next.id).advanceEffects[0].effect,
@@ -394,7 +410,7 @@ test('offline progress keeps the conditional complete named lists, without gener
       spec.roots,
     );
     assert.equal(row.uncertainty, undefined);
-    assert(row.affectedTasks.every((effect) => /仍在进行.*失败/.test(effect.effect)));
+    assert(row.affectedTasks.every((effect) => /晋升相关结算可能使进行中的.*失败/.test(effect.effect)));
     assert(!offline.warnings.some((r) => r.id === spec.id));
     assert(!offline.changes.some((r) => r.id === spec.id));
     assert(!JSON.stringify(row).includes('任务名称待核对'));
@@ -433,7 +449,7 @@ test('synthetic save reading and main, compact, summary and offline rendering ex
       const html = views.panel(flow, mode);
       assert(html.includes(row.compactWarning), `${spec.id}: names directly in current warning`);
       assert(html.includes('data-flow-affected'));
-      assert(html.includes('正常晋升结算'));
+      assert.match(html, /晋升相关结算可能使进行中的.*?失败/);
       assert(!/已接任务保留原状态|已接的当前轮次不据此判失败/.test(html));
     }
   }
@@ -452,7 +468,7 @@ test('synthetic save reading and main, compact, summary and offline rendering ex
       const html = views.panel(flow, mode);
       const preview = warning(flow, specs[2]).compactWarning;
       assert(html.includes(preview));
-      assert.equal(preview.includes('四大武家（吕仙儿离队）'), step === 1);
+      assert.equal(preview.includes('四大武家（吕仙儿可能离队）'), step === 1);
     }
   }
 });

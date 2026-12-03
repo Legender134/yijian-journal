@@ -130,14 +130,19 @@ async function handoffToMain(trigger) {
   // Minimize an existing destination on every handoff. The closed-main case
   // must create its destination through the real click, not test setup.
   await app.evaluate(({ BrowserWindow }) => {
-    const main = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('compact=1'));
-    const source = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('compact=1'));
+    const live = (w) => !w.isDestroyed() && !w.webContents.isDestroyed();
+    const main = BrowserWindow.getAllWindows().find(
+      (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
+    );
+    const source = BrowserWindow.getAllWindows().find(
+      (w) => live(w) && w.webContents.getURL().includes('compact=1'),
+    );
     globalThis.smokeHandoffPreparation = main ? 'minimized' : 'closed';
     if (main) main.minimize();
     globalThis.smokeNativeHandoff = null;
     source.once('hide', () => {
       const destination = BrowserWindow.getAllWindows().find(
-        (w) => !w.webContents.getURL().includes('compact=1'),
+        (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
       );
       globalThis.smokeNativeHandoff = {
         visible: !!destination?.isVisible(),
@@ -148,10 +153,11 @@ async function handoffToMain(trigger) {
   });
   await trigger.click();
   const native = await app.evaluate(async ({ BrowserWindow }) => {
+    const live = (w) => !w.isDestroyed() && !w.webContents.isDestroyed();
     if (!globalThis.smokeNativeHandoff)
       await new Promise((resolve, reject) => {
-        const source = BrowserWindow.getAllWindows().find((w) =>
-          w.webContents.getURL().includes('compact=1'),
+        const source = BrowserWindow.getAllWindows().find(
+          (w) => live(w) && w.webContents.getURL().includes('compact=1'),
         );
         const done = () => {
           clearTimeout(timer);
@@ -163,7 +169,9 @@ async function handoffToMain(trigger) {
         }, 10000);
         source.once('hide', done);
       });
-    const main = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('compact=1'));
+    const main = BrowserWindow.getAllWindows().find(
+      (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
+    );
     return {
       preparation: globalThis.smokeHandoffPreparation,
       atSourceHide: globalThis.smokeNativeHandoff,
@@ -1164,14 +1172,20 @@ async function companionHomeInventorySync(page) {
     await assertSharedProgressUi(choiceCompact);
     if (await choiceCompact.locator('.person-gifts:not([open])').count())
       await choiceCompact.locator('.person-gifts > summary').click();
-    await choiceCompact.locator('[data-action="gift-page"][data-id="1"]').click();
-    await choiceCompact.locator('[data-action="gift-page"][data-id="2"]').click();
-    await choiceCompact
-      .locator('.person-gifts .history-pagination')
-      .getByText('共 69 种 · 第 3 / 3 页')
-      .waitFor();
+    const gifts = choiceCompact.locator('.person-gifts');
+    const specialGift = gifts.locator('[data-action="database-detail"][data-id="item-254"]');
+    let specialGiftCount = 0;
+    for (let page = 1; page <= 3; page++) {
+      if (page > 1) await gifts.locator(`[data-action="gift-page"][data-id="${page - 1}"]`).click();
+      await gifts.locator('.history-pagination').getByText(`共 70 种 · 第 ${page} / 3 页`).waitFor();
+      for (const label of await specialGift.allTextContents()) {
+        assert.match(label, /切磋宝典/);
+        specialGiftCount++;
+      }
+    }
+    assert.equal(specialGiftCount, 1);
     await handoffToMain(choiceCompact.locator('.drawer [data-action="main"]'));
-    await win.locator('.person-gifts .history-pagination').getByText('共 69 种 · 第 3 / 3 页').waitFor();
+    await win.locator('.person-gifts .history-pagination').getByText('共 70 种 · 第 3 / 3 页').waitFor();
     await captureNative(win, {
       animations: 'disabled',
       path: resolveContainedPath(base, results, '01-gift-page-handoff.png'),
@@ -1577,10 +1591,10 @@ async function companionHomeInventorySync(page) {
     const baiReward = rewardPreview.locator('[data-entity-id="item-13552"]');
     assert.equal(await baiReward.count(), 1);
     assert.equal(await baiReward.locator('.game-picture').count(), 1);
-    assert.match(await rewardPreview.innerText(), /无影飞箭秘籍.*切磋私物.*破甲锥精良图纸/s);
-    const baiRecipe = rewardPreview.locator('[data-entity-id="item-100041"]');
-    assert.equal(await baiRecipe.count(), 1);
-    assert.equal(await baiRecipe.locator('.game-picture').count(), 1);
+    const baiGift = rewardPreview.locator('[data-entity-id="item-10174"]');
+    assert.equal(await baiGift.count(), 1);
+    assert.equal(await baiGift.locator('.game-picture').count(), 1);
+    assert.match(await rewardPreview.innerText(), /芙蓉金瓶.*切磋私物.*无影飞箭秘籍.*切磋私物/s);
     assert.equal(await rewardPreview.locator('[data-entity-id]').count(), 2);
     await choiceCompact.mouse.move(2, 2);
     await baiReward.hover();
@@ -1678,8 +1692,8 @@ async function companionHomeInventorySync(page) {
         anchorStep: 1,
         exit: 12037,
         exitStep: 1,
-        expected: /临昌.*白锦.*救人.*为什么.*危机解除.*天罗地网钉/s,
-        detailsExpected: /霹雳雷火弹.*绝笔.*不能.*兼得.*白锦身亡/s,
+        expected: /临昌.*白锦.*救人.*为什么.*渊军军情.*天罗地网钉/s,
+        detailsExpected: /霹雳雷火弹.*绝笔.*白锦身亡/s,
       },
       {
         id: 'cold-wuqing-night-choice',
@@ -1795,7 +1809,7 @@ async function companionHomeInventorySync(page) {
       await choiceCompact.waitForFunction(
         () =>
           document.querySelector('.flow-risk-window > summary')?.textContent &&
-          document.querySelector('.flow-risks')?.innerText.includes('答应清虚任掌门'),
+          document.querySelector('.flow-risks')?.innerText.replace(/\s+/g, '').includes('答应接任掌门'),
         null,
         { timeout: 18000 },
       );
@@ -1812,9 +1826,9 @@ async function companionHomeInventorySync(page) {
         'a new set of risks is visible even if the previous set was collapsed',
       );
       const visible = (await risks.innerText()).replace(/\s+/g, '');
-      assert.match(visible, /清虚.*掌门.*关闭天机宫.*救商颂/);
+      assert.match(visible, /清虚.*社区攻略称答应接任掌门可能影响重建天机宫和救商颂/);
       if (main === 20000) {
-        assert.match(visible, /阎浮镇.*放弃调查.*关闭查明真相/);
+        assert.match(visible, /阎浮镇.*放弃调查.*可能结束「查明真相」分支/);
         assert.match(visible, /小彤.*林地.*两个宝箱.*离开不返/);
       }
       assert.equal(await risks.locator('.flow-risk-window[open]').count(), 0);
@@ -1862,6 +1876,7 @@ async function companionHomeInventorySync(page) {
         trackingMainQuest: 8830,
         quests: [
           { id: 8830, step: 1 },
+          { id: 8875, step: 4 },
           { id: 8879, step: 1 },
         ],
       }),
@@ -1886,7 +1901,7 @@ async function companionHomeInventorySync(page) {
     await rosterWarning.waitFor();
     assert.match(
       (await rosterWarning.locator('.flow-warning-message').innerText()).replace(/\s+/g, ''),
-      /回武当前.*旧版/,
+      /回武当前.*队友线/,
     );
     assert.match(
       (await win.locator('[data-flow-quest="quest-8830"] .flow-next-action').innerText()).replace(/\s+/g, ''),
@@ -1913,7 +1928,7 @@ async function companionHomeInventorySync(page) {
     await rosterWarning
       .locator('details details')
       .evaluateAll((rows) => rows.forEach((row) => (row.open = true)));
-    assert.match(await rosterWarning.innerText(), /v1\.23\.24.*不能保证当前版本/s);
+    assert.match(await rosterWarning.innerText(), /版本差异.*不保证/s);
     assert.match(await rosterWarning.innerText(), /商葶苧.*叶飞.*冷无情/s);
     await captureNative(win, {
       animations: 'disabled',
@@ -1962,7 +1977,7 @@ async function companionHomeInventorySync(page) {
     );
     assert.match(
       (await yuanqiWarning.locator('.flow-warning-message').innerText()).replace(/\s+/g, ''),
-      /天剑宗.*存亡/,
+      /点醒元启.*天佛窟.*元启失控/,
     );
     assert.match(
       await win.locator('[data-flow-quest="quest-20100"] .flow-next-action').innerText(),
@@ -1972,9 +1987,10 @@ async function companionHomeInventorySync(page) {
     await yuanqiWarning
       .locator('details details')
       .evaluateAll((rows) => rows.forEach((row) => (row.open = true)));
-    assert.match(await yuanqiWarning.locator('.flow-warning-detail').innerText(), /前半段.*不等于/s);
+    assert.match(await yuanqiWarning.locator('.flow-warning-detail').innerText(), /未完成.*点醒元启.*天佛窟/s);
+    assert.match(await yuanqiWarning.innerText(), /回天剑宗.*劝慰/s);
     assert.match(await yuanqiWarning.innerText(), /断剑.*笔记.*上官虹.*叶飞/s);
-    assert.match(await yuanqiWarning.innerText(), /不保证.*必然存活/s);
+    assert.match(await yuanqiWarning.innerText(), /不能仅凭20100完成判定心结已解.*结局尚未核定/s);
     fs.writeFileSync(path.join(fakeSaves, '2.sav'), choiceSave);
     fs.utimesSync(path.join(fakeSaves, '2.sav'), new Date('2025-01-01'), new Date('2025-01-01'));
     await refreshProgress(win);

@@ -518,17 +518,27 @@ test('canonical choices use only their own actions and preserve all existing cur
 test('an unreadable or disabled reference clears previous native choices instead of retaining a prior selection', async () => {
   const index = encyclopedia();
   const { flow } = await views(index);
-  const records = [
-    { id: 11388, step: 1 },
-    { id: 11392, step: 1 },
-  ];
-  assert(hasNative(flow.panel(flowSnapshot(profile, reference(records))), 11392));
-  for (const state of [
-    flowSnapshot(profile, null, '读取失败'),
-    flowSnapshot({ ...profile, referenceMode: 'none' }, reference(records)),
-    flowSnapshot({ ...profile, referenceMode: 'slot', saveSlot: '1.sav' }, reference(records)),
-  ])
-    for (const compact of [false, true]) assert(!hasNative(flow.panel(state, { compact }), 11392));
+  for (const [root, step] of [[11124, 11126], [11388, 11392]]) {
+    const ref = reference([{ id: root, step: 1 }, { id: step, step: 1 }], { trackingQuest: step });
+    const current = flowSnapshot(profile, ref);
+    for (const compact of [false, true]) {
+      const html = flow.panel(current, { compact });
+      assert.equal(hasNative(html, step), step === 11126);
+      if (step === 11392) assert.match(visibleText(html), /选「不说算了」会结束周家纠葛/);
+    }
+    for (const state of [
+      flowSnapshot(profile, null, '读取失败'),
+      flowSnapshot({ ...profile, referenceMode: 'none' }, ref),
+      flowSnapshot({ ...profile, referenceMode: 'slot', saveSlot: '1.sav' }, ref),
+    ]) {
+      assert(!state.decisions.some((row) => row.id === 'zhou-family-dialogue-choice'));
+      for (const compact of [false, true]) {
+        const html = flow.panel(state, { compact });
+        assert(!hasNative(html, step));
+        assert.doesNotMatch(visibleText(html), /选「不说算了」会结束周家纠葛/);
+      }
+    }
+  }
 });
 
 test('routine single-option rewards stay in codex while a single-option cost remains visible', async () => {
@@ -549,10 +559,10 @@ test('routine single-option rewards stay in codex while a single-option cost rem
       f.index,
       f.index.world.quests.find((q) => q.gameId === 101),
     ),
-    /铜钱 \+100/,
+    /铜钱 \+100（基础）/,
   );
   assert(hasNative(html, 102));
-  assert.match(visibleText(html), /选择「交付」.*铜钱 -500/);
+  assert.match(visibleText(html), /选择「交付」.*可能扣除铜钱 500/);
 });
 
 test('a named hidden choice does not also appear as unidentified while unrelated unknown records remain', async () => {
@@ -590,7 +600,7 @@ test('ending a parent investigation in one alternative is explicit in flow and c
   const quest = index.world.quests.find((row) => row.gameId === 11392);
   for (const compact of [false, true]) {
     const html = flow.panel(state, { compact });
-    assert.match(visibleText(html), /选择「不说算了」.*周家纠葛.*就此结束/);
+    assert.match(visibleText(html), /选「不说算了」会结束周家纠葛/);
     assert.doesNotMatch(visibleText(html), /永久|不能重接/);
   }
   assert.match(codex.quest(index, quest), /周家纠葛.*就此结束/);

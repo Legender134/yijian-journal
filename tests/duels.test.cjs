@@ -54,11 +54,12 @@ test('Yuanjue collection stays conditional until saved death, with exact private
     assert.match(row.recommendation.tradeoff, /龙爪手.*另有/);
     assert.match(row.uncertainty, /进入檀林不等于立即失效/);
     assert(row.sources.length >= 3);
+    assert.deepEqual(row.rewards.map((reward) => reward.itemId), [13409, 13408, 122]);
     for (const reward of row.rewards) {
       assert(facts.fixedItems.some((item) => item.id === reward.itemId));
       assert.equal(game.entries.find((entry) => entry.id === 'item-' + reward.itemId)?.name, reward.name);
       assert.equal(reward.method, '切磋私物');
-      assert.match(reward.probability, /不保证首胜.*概率未知/);
+      assert.match(reward.probability, /普通比武获胜后可能随机抽取，不保证取得/);
     }
   }
   // A Tanlin step or a still-living Yuanjue dialogue is not itself a death record.
@@ -211,7 +212,7 @@ test('midgame rewards bind comparable NPC instances and current-build private it
       assert.equal(reward.method, '切磋私物');
       assert.equal(items.get(reward.itemId)?.name, reward.name, 'item namespace identity must be exact');
       assert(facts.people[row.npcId].fixedItems.some((item) => item.id === reward.itemId));
-      assert.match(reward.probability, /不保证首胜.*概率未知/);
+      assert.match(reward.probability, /普通比武获胜后可能随机抽取，不保证取得/);
     }
     const prepared = createDuelProjector({ guide: { ...curatedGuide, duels: [row] }, world, game })({
       available: true,
@@ -310,7 +311,7 @@ test('Pingkang guidance puts local medicine and equipment recipe leads ahead of 
       );
       assert.equal(game.entries.find((entry) => entry.id === `item-${itemId}`).name, name);
       assert.match(row.place, /平康城/);
-      assert.match(row.rewards[0].probability, /随机.*不保证首胜.*概率未知/);
+      assert.match(row.rewards[0].probability, /普通比武获胜后可能随机抽取，不保证取得/);
       assert.equal(row.sources[0].url, 'https://steamcommunity.com/sharedfiles/filedetails/?id=3552565492');
       assert.ok(row.recommendation.action && row.recommendation.reason && row.recommendation.tradeoff);
     }
@@ -345,7 +346,7 @@ test('Sunlao and Qinlie recipe leads preserve private-possession probability, ex
     );
     assert.equal(game.entries.find((entry) => entry.id === `item-${itemId}`).name, name);
     assert.equal(row.rewards[0].method, '切磋私物');
-    assert.match(row.rewards[0].probability, /随机.*不保证首胜.*概率未知/);
+    assert.match(row.rewards[0].probability, /普通比武获胜后可能随机抽取，不保证取得/);
   }
   assert.match(sun.uncertainty, /不是取药剧情固定奖励.*未证实交酒后永久消失/);
   assert.match(qin.recommendation.tradeoff, /继承.*普通新档.*不保证首胜/);
@@ -425,19 +426,24 @@ test('Tianshui road challenge requires the wall pursuit and retires at the next 
       ['npc052-tianshui-guard'],
     );
     const guard = road.candidates[0];
-    assert.equal(guard.name, '天水守卫');
-    assert.equal(guard.personId, null);
-    assert.equal(guard.npcId, null);
-    assert.equal(guard.level, null);
+    assert.equal(guard.name, '天水卫兵');
+    assert.equal(guard.personId, 'npc-28245');
+    assert.equal(guard.npcId, 28245);
+    assert.equal(guard.level, 50);
+    assert.match(guard.levelBasis, /28245初始模板等级/);
+    const facts = require('../src/data/npc-facts.json').people;
+    assert(facts[28245].fixedItems.some((item) => item.id === 139 && item.count === 1));
+    assert(!facts[28246].fixedItems.some((item) => item.id === 139));
     assert.equal(guard.conditions[0].status, 'met');
-    assert.match(guard.uncertainty, /尚不能确定/);
+    assert.match(guard.rewards[0].condition, /初始固定私物1枚.*同名卫兵初始不带此丹/);
+    assert.match(guard.preparation, /观察私物中是否仍有一转洗髓丹/);
   }
   for (const boundary of [{ id: 5806, step: 4 }, ...[1, 2, 4].map((step) => ({ id: 5810, step }))]) {
     const later = tianshui([{ id: 5790, step: 4 }, { id: 5803, step: 4 }, boundary]);
     assert.equal(later.candidates.length, 0);
     const guard = later.guide.find((row) => row.id === 'npc052-tianshui-guard');
     assert.equal(guard.closed, true);
-    assert.match(guard.uncertainty, /不声称.*永久失去/);
+    assert.match(guard.uncertainty, /赴一线天时顺路收集，不表示之后永久失去/);
   }
 });
 
@@ -450,8 +456,9 @@ test('Tianshui missing prerequisites remain uncertain and a chapter name is not 
   for (const row of unknown.candidates) {
     assert.equal(row.conditions[0].status, 'unknown');
     assert.match(row.confidence, /前置仍待核对/);
-    assert.match(row.preparation, /尚未读取玩家实时面板/);
   }
+  assert.match(unknown.candidates[0].preparation, /尚未读取玩家实时面板/);
+  assert.match(unknown.candidates[1].preparation, /观察私物中是否仍有一转洗髓丹.*按双方当前实力决定是否挑战/);
   assert.match(unknown.combatLimit, /静态等级不能直接换算胜率/);
   for (const mainQuestId of [undefined, 5760, 5813]) {
     assert.equal(
@@ -495,14 +502,15 @@ test('Tianshui reward facts distinguish community leads and the official static 
   for (const row of [zhidu, guard]) {
     for (const reward of row.rewards) {
       assert.equal(reward.method, '切磋私物');
-      assert.match(reward.probability, /随机.*不保证首胜.*概率未知/);
+      assert.match(reward.probability, /普通比武获胜后可能随机抽取，不保证取得/);
     }
     assert.equal(row.sources[0].id, 'flow:npc052Tianshui');
     assert.equal(row.sources[0].url, communityUrl);
     assert.equal(row.sources[0].author, '力拔山兮气盖世呐');
     assert.match(row.sources[0].version, /ver1.24.25/);
-    assert.equal(row.sources.length, 1);
   }
+  assert.deepEqual(zhidu.sources.map((s) => s.id), ['flow:npc052Tianshui']);
+  assert.deepEqual(guard.sources.map((s) => s.id), ['flow:npc052Tianshui', 'flow:npcTianshuiGuardGame']);
 });
 
 const followthroughIds = ['npc053-chengyu', 'npc053-xiaowuyan', 'npc053-duanlvshuang'];
@@ -590,7 +598,8 @@ test('Changsheng challenges wait for the mountain gate aftermath and remain duri
   assert.equal(returned.candidates.length, 0);
   for (const row of returned.guide.filter((entry) => entry.id !== 'npc053-chengyu')) {
     assert.equal(row.closed, true);
-    assert.match(row.uncertainty, /不声称永久失去/);
+    if (row.npcId === 19703) assert.match(row.uncertainty, /返回武当只结束本次顺路线索/);
+    else assert.match(row.uncertainty, /不声称永久失去/);
   }
 });
 
@@ -603,8 +612,9 @@ test('followthrough leads keep absent prerequisites uncertain, require their sta
   for (const row of unknown.candidates) {
     assert.equal(row.conditions[0].status, 'unknown');
     assert.match(row.confidence, /前置仍待核对/);
-    assert.match(row.preparation, /尚未读取玩家实时面板/);
   }
+  assert.match(unknown.candidates[0].preparation, /尚未读取玩家实时面板/);
+  assert.match(unknown.candidates[1].preparation, /没有常规赠礼入口.*剧情好感、精力和当前招式.*模板65级/);
   for (const mainQuestId of [undefined, 5780, 8810, 8900]) {
     assert.equal(
       followthrough({
@@ -653,7 +663,7 @@ test('followthrough rewards link verified items and separate dialogue from rando
         ['清蒸赤鳞鱼菜谱', 100245],
         ['凤凰金瓶', 10176],
       ],
-      '37',
+      '37', ['flow:npc053WudangReturn', 'flow:npc058WudangPreparation'],
     ],
     [
       'npc053-xiaowuyan',
@@ -663,11 +673,11 @@ test('followthrough rewards link verified items and separate dialogue from rando
         ['丙火丹', 117],
         ['壬水丹', 119],
       ],
-      '48',
+      '48', ['flow:npc053Changsheng'],
     ],
-    ['npc053-duanlvshuang', 19703, 65, [['乙木丹', 114]], '48'],
+    ['npc053-duanlvshuang', 19703, 65, [['乙木丹', 114]], '48', ['flow:npc053Changsheng', 'flow:npcDuanInteractionGame']],
   ];
-  for (const [id, npcId, level, rewards, page] of expected) {
+  for (const [id, npcId, level, rewards, page, sources] of expected) {
     const row = rows.find((entry) => entry.id === id);
     assert.equal(row.personId, `npc-${npcId}`);
     assert.equal(row.npcId, npcId);
@@ -680,13 +690,13 @@ test('followthrough rewards link verified items and separate dialogue from rando
     for (const reward of row.rewards) {
       assert.equal(reward.method, '切磋私物');
       assert.match(reward.condition, /官方ItemList模板为1/);
-      assert.match(reward.probability, /随机.*不保证首胜.*概率未知/);
+      assert.match(reward.probability, /普通比武获胜后可能随机抽取，不保证取得/);
       assert.equal(
         game.entries.find((item) => item.kind === '物品' && item.gameId === reward.itemId)?.name,
         reward.name,
       );
     }
-    assert.equal(row.sources.length, id === 'npc053-chengyu' ? 2 : 1);
+    assert.deepEqual(row.sources.map((source) => source.id), sources);
     assert.equal(row.sources[0].url, `https://www.gamersky.com/handbook/202608/2188490_${page}.shtml`);
     assert.equal(row.sources[0].author, '力拔山兮气盖世呐');
     assert.match(row.sources[0].version, /ver1.24.25/);
@@ -759,7 +769,7 @@ test('early private-item leads bind exact current-build entities in main and com
     assert.equal(reward?.name, name);
     assert.equal(reward.method, '切磋私物');
     assert.match(reward.condition, /初始私物1份/);
-    assert.match(reward.probability, /随机.*不保证首胜/);
+    assert.match(reward.probability, /普通比武获胜后可能随机抽取，不保证取得/);
     assert(facts[npcId].fixedItems.some(item => item.id === itemId && item.count === 1));
     assert.equal(game.entries.find(entry => entry.id === 'item-' + itemId)?.name, name);
     const isolated = { ...projected, candidates: [row], guide: [row] };
@@ -773,6 +783,10 @@ test('early private-item leads bind exact current-build entities in main and com
   assert.equal(xiaotong.rewards.find(row => row.name === '金钱镖').itemId, 5001);
   assert.match(xiaotong.rewards.find(row => row.itemId === 5001).condition, /绿品/);
   const weihuo = projected.guide.find(row => row.npcId === 10047);
-  assert.match(weihuo.rewards.find(row => row.itemId === 13352).condition, /买酒首战.*剧情结算.*不抽普通私物.*之后切磋/);
-  assert.equal(weihuo.rewards.find(row => row.name === '高粱酒').method, '剧情');
+  assert.equal(world.quests.find((row) => row.gameId === 5068).name, '与卫霍切磋，赢得高粱酒');
+  const manual = weihuo.rewards.find((row) => row.itemId === 13352);
+  assert.match(manual.condition, /买酒切磋任务的剧情结算不抽普通私物.*其他时候先观察背包和切磋条件/);
+  const wine = weihuo.rewards.find((row) => row.name === '高粱酒');
+  assert.equal(wine.method, '剧情');
+  assert.match(wine.condition, /买酒切磋获胜后继续剧情取酒.*这次切磋不抽普通私物/);
 });

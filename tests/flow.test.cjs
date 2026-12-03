@@ -20,6 +20,10 @@ const ref = (quests, extra = {}, name = 'Synthetic.sav') => ({
   metadata: { quests, inventory: [], ...extra },
 });
 
+function assertFlowSources(row, keys) {
+  assert.deepEqual(row.sources.map((source) => source.id).sort(), keys.map((key) => 'flow:' + key).sort());
+}
+
 function lateSavedReference(quests, main = 24020, tracked = 24089) {
   const bytes = syntheticSave({ full: true, quests, trackingMainQuest: main, trackingQuest: tracked });
   const before = Buffer.from(bytes);
@@ -138,12 +142,15 @@ test('poison hand-ins are named before entering closure, with concrete giver, al
   assert.equal(rules.length, 3);
   for (const row of rules) {
     assert.match(row.recommendation.action, /五神殿.*蓝孔雀.*已有/);
-    assert.match(row.recommendation.reason, /五灵心经/);
-    assert.match(row.recommendation.tradeoff, /已交.*跳过.*不保证/);
-    assert.equal(new Set(row.sources.map((source) => source.author)).size, 2);
-    assert(row.sources.every((source) => source.date && source.version));
+    assert.match(row.pickup.action, /已交可跳过/);
+    assert.match(row.recommendation.reason, /齐全分支除学会五灵心经，还多得气血上限500、经脉500和四维各10/);
+    assert.match(row.recommendation.tradeoff, /未凑齐仍能学五灵心经，但没有这批额外属性与经脉/);
+    assertFlowSources(row, ['flowWulingClosureGame', 'flow065PoisonXu', 'flow065PoisonWall']);
+    const community = row.sources.filter((source) => source.author);
+    assert.deepEqual(new Set(community.map((source) => source.author)), new Set(['虚饮茶', '透明城墙']));
+    assert(community.every((source) => source.date && source.version));
     assert(row.affectedTasks.length > 0);
-    assert.match(row.uncertainty, /当前.*未实测/);
+    assert.match(row.uncertainty, /背包没有物品不等于已经错过.*后期补采和其他入口仍须逐项核对/);
     assert(!flow.opportunities.some((lead) => lead.id === row.id));
   }
   assert(rules.some((row) => /人面蛛.*人面蛛毒元/.test(row.recommendation.action)));
@@ -536,7 +543,9 @@ test('wooden sword is optional house preparation with no assumed pickup or perma
     assert.match(advice.recommendation.action, /江吟风故居.*小彤的木剑.*已有.*已经归还.*跳过/);
     assert.match(advice.recommendation.tradeoff, /未实测.*不表示.*永久错过.*不能.*普通赠礼/);
     assert.match(advice.uncertainty, /背包没有.*不能证明.*已错过/);
-    assert.equal(advice.sources.length, 4);
+    assertFlowSources(advice, [
+      'xiaotongWoodenGame', 'flow062WoodenOld', 'flow062WoodenXuEarly', 'flow062XiaotongHetu', 'flow062XiaotongXu',
+    ]);
     assert(!current.warnings.some((row) => row.id === id), 'collection is an optional suggestion');
     assert(!current.changes.some((row) => row.id === id), 'no invented deadline');
   }
@@ -559,7 +568,7 @@ test('wooden sword is optional house preparation with no assumed pickup or perma
       !flowSnapshot(profile(), ref(quests, { trackingMainQuest: 5346 })).advice.some((row) => row.id === id),
     );
   const later = flowSnapshot(profile(), null).guide.find((row) => row.id === 'xiaotong-transmission');
-  assert.match(later.steps.join(' '), /江吟风墓前.*自动归还.*保存.*返回村内.*商葶苧.*另留存档/s);
+  assert.match(later.steps.join(' '), /江吟风墓前.*持有木剑时留意归还剧情.*保存.*返回村内.*商葶苧同行.*另留存档/s);
   assert.equal(later.questId, null, 'no invented native task for hidden treatment');
 });
 
@@ -677,8 +686,10 @@ test('Tianfo departure names unfinished Damo preparation and retires only on sav
     assert.match(warning.recommendation.tradeoff, /不同存档.*不保证.*全部完美/);
     assert.match(warning.affectedTasks[1].effect, /攻略.*断臂.*无法战斗.*图鉴/);
     assert.match(warning.steps.join(' '), /圆悟.*达摩洞.*囚室.*血字墙.*同参绝技.*同参心法.*达摩秘传/s);
-    assert.equal(warning.sources.length, 2);
-    assert.match(warning.uncertainty, /社区.*未验证/);
+    assertFlowSources(warning, ['damoPracticeGame', 'oathDepartureGame', 'flow061DamoXu', 'flow061DamoCat']);
+    assert.match(warning.affectedTasks[0].effect, /四派会师尚未发生.*不能据此承诺会师后仍可重试/);
+    assert.match(warning.steps.join(' '), /达摩秘传的相关过场可能传授达摩武经/);
+    assert.match(warning.uncertainty, /修行与重试窗口、上述授武已按当前构建核对.*断臂等后续结果仍需结合分支/);
     assert(current.flow.changes.some((row) => row.id === id));
     assert(
       !current.flow.decisions.some((row) => row.id === id),
@@ -815,12 +826,13 @@ test('Kushui return lead names recruitment route, handles missing prerequisites 
     assert.equal(lead.state, 'unrecorded', 'no invented availability, failure or chief-visit status');
     assert.equal(lead.sources.length, 2);
     assert.match(lead.pickup.place, /墓地.*苍岚村.*天水外城城墙.*程家堡/);
-    assert.match(lead.recommendation.action, /首.*|之前访过.*村长/);
+    assert.match(lead.recommendation.reason, /地图入口要求冷鹰在队并检查相关剧情与任务记录/);
+    assert.match(lead.recommendation.action, /社区攻略还建议核对此前的村长剧情/);
     assert.match(lead.recommendation.tradeoff, /已经回到甘泉.*(检查|核对).*不.*判定失败/);
     assert.match(lead.steps.join(' '), /临时入队.*正式入队|临时同行.*正式招募/);
     assert.match(lead.steps.at(-1), /拜谒神鹰门.*冷鹰正式入队.*少林寺后院/);
     assert.equal(lead.affectedTasks[0].name, '再探苦水');
-    assert.match(lead.affectedTasks[0].effect, /不把回村.*判为错过/);
+    assert.match(lead.affectedTasks[0].effect, /已回甘泉仍应核对能否继续/);
     assert(current.flow.changes.some((row) => row.id === id && row.affectedTasks.length === 2));
     assert(!current.flow.warnings.some((row) => row.id === earlyId));
     const companion = companionSnapshot(defaults(), catalog, current.reference);
@@ -897,18 +909,19 @@ test('formation guidance precedes the native choice and follows each saved outco
     assert(choice, `visible step ${step} bridges the unnamed dialogue`);
     assert.match(choice.recommendation.action, /另存.*乘黄御风.*三人赴战.*第二战/);
     assert.match(choice.recommendation.reason, /三人.*乘黄御风.*燕未还.*荀杳杳.*战斗条件/);
-    assert.match(choice.recommendation.tradeoff, /多人.*自由组队.*没有.*轻功.*鞋图.*不保证.*24回合.*当前/);
+    assert.match(choice.recommendation.tradeoff, /单人路线另多五转洗髓丹.*多人可自由组队.*没有本次乘黄御风、太极九宫履及羊脂净瓶图纸.*须提前击败白惟一/);
     assert.deepEqual(
       choice.choices.map((row) => row.label),
       ['推荐收集路线：三人赴战', '挑战路线：孤身赴战', '自由组队：多人赴战'],
     );
     assert.match(choice.choices[1].effect, /独战.*掠阵.*再想想/);
-    assert.equal(choice.sources.length, 2);
-    assert.match(choice.uncertainty, /2025.*24回合.*当前.*未实测/);
+    assertFlowSources(choice, ['changshengBattleGame', 'flow062FormationXu', 'biliChangshengChoice']);
+    assert.match(choice.steps.join(' '), /三人和孤身路线均可留意乘黄御风.*白惟一自身行动计数达到24时自动胜利.*此前击败他/);
+    assert.match(choice.uncertainty, /24取白惟一自身行动计数.*自动胜利与击败掉落分开结算/);
     assert.match(choice.affectedTasks[0].name, /乘黄御风.*图纸/);
     assert(current.flow.warnings.some((row) => row.id === id));
     assert.equal(current.compact.hints[0].type, 'flow-choice');
-    assert.match(current.compact.hints[0].title, /禁地.*另存.*乘黄御风.*三人/);
+    assert.match(current.compact.hints[0].title, /禁地.*另存.*三人、孤身均可留意乘黄御风/);
   }
   // Native 8553 options complete 8554 (three) / 8593 (party), or open
   // 8595 (solo confirmation); confirmation completes 8555 and closes 8553.
@@ -997,13 +1010,32 @@ test('Changsheng rescue advice leads before departure, bridges battle branches a
     const choice = current.flow.decisions.find((row) => row.id === id);
     assert(choice, String(stepId));
     assert.match(choice.recommendation.action, /另存.*出手相救/);
-    assert.match(choice.recommendation.tradeoff, /好感.*不保证/);
-    assert(choice.choices.some((row) => /不救/.test(row.label) && /油尽灯枯.*回读/.test(row.effect)));
-    assert.equal(choice.sources.length, 2);
+    assert.match(choice.recommendation.reason, /提前询问商葶苧.*顾思归60、娜乌70好感/);
+    assert.match(choice.steps.join(' '), /顾思归好感至少60.*娜乌好感至少70.*后补好感不代替已经错过的分支/);
+    const rescue = choice.choices.find((row) => row.label.includes('出手相救'));
+    assert.match(rescue.effect, /已有景陇屠杀前情与娜乌支持记录时.*救治白惟一.*缺任一记录则转入救援未成/);
+    assert.match(choice.recommendation.tradeoff, /其他人物的存活与后续另按各自条件判断/);
+    assert.match(choice.uncertainty, /相救选择的8900\/8902完成，不代替成功分支8866\/8869/);
+    assert(choice.choices.some((row) => /不救/.test(row.label) && /油尽灯枯.*须击败并胜利结算.*另档探索/.test(row.effect)));
+    assertFlowSources(choice, ['nanjiangRescueGame', 'conditionalRewardsGame', 'chenghuangFollowupGame',
+      'changshengFarewellGame', 'biliChangshengChoice', 'biliChangshengRoute']);
     const compact = companionSnapshot(defaults(), catalog, current.reference);
     assert.equal(compact.hints[0].type, 'flow-choice');
     assert.match(compact.hints[0].title, /长生殿.*先另存/);
     assert.deepEqual(records, before);
+  }
+  // A saved choice to help does not substitute for a recorded rescue outcome.
+  for (const [help, unsuccessful, success] of [[8900, 8901, 8866], [8902, 8903, 8869]]) {
+    for (const [ids, expected] of [
+      [[8807, help, unsuccessful], []],
+      [[8810, help, unsuccessful], []],
+      [[8807, 8810, help], []],
+      [[8807, 8810, help, success], [`quest-${success}`]],
+    ]) {
+      const records = [root, ...ids.map((id) => ({ id, step: 4 }))];
+      const saved = snapshot(records).flow.active.find((row) => row.gameId === 8830).progress;
+      assert.deepEqual(saved.map((row) => row.id).filter((id) => ['quest-8866', 'quest-8869'].includes(id)), expected);
+    }
   }
   // Each combat variant can be the last saved step before the unnamed choice.
   for (const stepId of [8843, 8847, 8848, 8851, 8852, 8855, 8856, 8857, 8858, 8904])
@@ -1070,10 +1102,10 @@ test('Tanlin preflight names Yuanjue interaction risk and retires without report
   assert(warning);
   assert.equal(warning.pickup.personIds[0], 'npc-5500');
   assert.match(warning.message, /少林寺.*切磋.*请教/);
-  assert.match(warning.message, /不是进入檀林立刻失效/);
+  assert.match(warning.message, /后续剧情可能影响交互，进入檀林不等于立刻失效/);
   const effect = snapshot.changes.find((row) => row.id === id).affectedTasks[0];
   assert.match(effect.name, /圆觉/);
-  assert.match(effect.effect, /直接交互.*结束.*不代表秘籍永久绝版/);
+  assert.match(effect.effect, /后续少林剧情中圆觉遇害，切磋与请教机会可能受影响.*不代表秘籍永久绝版/);
   assert.equal(warning.sources.length, 3);
   assert(snapshot.duels.candidates.some((row) => row.npcId === 5500));
   assert(
@@ -1228,10 +1260,11 @@ test('Mowen gift advice covers Moqi and the verified unnamed choice window, then
     assert(prompt);
     assert.match(prompt.recommendation.action, /棋盘.*程家村.*陆博枭/);
     assert.match(prompt.recommendation.tradeoff, /3000.*六博.*战斗.*不能保证/);
-    assert.match(prompt.choices[0].effect, /好感\+20/);
-    assert.match(prompt.choices[1].effect, /好感\+10.*白光剑/);
-    assert.match(prompt.choices[2].effect, /不加.*好感.*花坞茶.*双井茶.*阳羡茶/);
-    assert.match(prompt.uncertainty, /不把仅问过莫弃当作三人都已问完/);
+    assert.match(prompt.choices[0].effect, /准备3000银钱.*相关过场可能提升莫问好感20/);
+    assert.match(prompt.choices[1].effect, /准备白光剑.*相关结算可能提升莫问好感10/);
+    assert.match(prompt.choices[2].effect, /交付花坞茶、双井茶或阳羡茶中的一种.*相关结算可能获得/);
+    assert.match(prompt.uncertainty, /棋盘过场请求增加20好感.*剑的完成动作请求增加10.*实际增长受事件与好感上限影响/);
+    assert.match(prompt.uncertainty, /茶的完成动作未列好感变化，不排除其他事件/);
   }
   const imminent = [root, { id: 12401, step: 4 }, { id: 12404, step: 1 }];
   for (const id of [
@@ -1254,7 +1287,7 @@ test('Mowen gift advice covers Moqi and the verified unnamed choice window, then
     assert(!choice(records));
 });
 
-test('Caged Bird warns before the fight, keeps pre-fight dialogue separate from death, and retires at escape or hidden closure', () => {
+test('Caged Bird warns before the fight, keeps pre-fight dialogue separate from death, and keeps active-task risks until escape', () => {
   const id = 'nightcat-before-caged-bird';
   const root = { id: 12685, step: 1 };
   const project = (records) => flowSnapshot(profile(), ref(records));
@@ -1265,14 +1298,16 @@ test('Caged Bird warns before the fight, keeps pre-fight dialogue separate from 
     prompt.affectedTasks.map((row) => row.questId),
     [11885, 12310, 11405],
   );
-  assert.match(prompt.warning, /1\.24\.31.*夜猫子身亡.*画舫旧事.*烟霞剑客.*旧比武招亲/);
-  assert.match(prompt.affectedTasks[2].effect, /不把武家旧事.*一并/);
-  assert.match(prompt.uncertainty, /已接任务.*交付.*待核对.*不单独当作人物死亡证明/);
+  assert.match(prompt.warning, /画舫旧事和旧比武招亲进行中时.*可能使其失败/);
+  assert.match(prompt.affectedTasks[1].effect, /1\.24\.31社区攻略记夜猫子身亡后关闭烟霞剑客/);
+  assert.match(prompt.affectedTasks[2].effect, /可能使旧比武招亲失败；武家旧事另行核对/);
+  assert.match(prompt.uncertainty, /实际派发和状态写入未观察/);
+  assert.match(prompt.steps.join(' '), /战前对话完成不等于夜猫子已经身亡/);
   for (const id of [12686, 12687]) {
     assert(warning([root, { id, step: 1 }]));
     assert(warning([root, { id, step: 4 }]));
   }
-  for (const id of [12688, 12689, 12693]) {
+  for (const id of [12688, 12689]) {
     for (const step of [1, 2, 4]) {
       const later = project([root, { id, step }]);
       assert(!later.warnings.some((row) => row.id === prompt.id));
@@ -1292,8 +1327,13 @@ test('Caged Bird warns before the fight, keeps pre-fight dialogue separate from 
     alreadyFinished.affectedTasks.map((row) => row.questId),
     [12310],
   );
-  const accepted = warning([root, { id: 11885, step: 1 }]);
-  assert.match(accepted.affectedTasks[0].effect, /已有进行中记录.*没有证明.*失败/);
+  const entrance = require('../src/data/codex-details.json').hiddenSteps[11886];
+  assert(entrance.requirements.some((r) => r.type === 'NoQuest' && r.id === 12693));
+  for (const step of [0, 1, 2, 3, 4]) {
+    const accepted = warning([root, { id: 11885, step: 1 }, { id: 11405, step: 1 }, { id: 12693, step }]);
+    assert.match(accepted.affectedTasks.find((r) => r.questId === 11885).effect, /进行中时.*可能使其失败/);
+    assert.match(accepted.affectedTasks.find((r) => r.questId === 11405).effect, /进行中时.*可能使旧比武招亲失败/);
+  }
 });
 
 test('new side-story prompts use only the selected reference and retain versioned evidence as offline guide material', () => {
@@ -1579,30 +1619,28 @@ test('an accepted Qiluo invitation still needs the departure window checked', ()
 
 test('return-to-Wudang preparation follows the late boundary without calling a stage an unaccepted task', () => {
   const id = 'late-roster-before-wudang';
-  const preparing = flowSnapshot(
-    profile(),
-    ref(
-      [
-        { id: 8830, step: 1 },
-        { id: 8879, step: 1 },
-      ],
-      { trackingMainQuest: 8830 },
-    ),
-  );
+  const preparingSteps = [{ id: 8830, step: 1 }, { id: 8879, step: 1 }];
+  assert(!flowSnapshot(profile(), ref(preparingSteps, { trackingMainQuest: 8830 })).warnings.some((row) => row.id === id));
+  const anchored = [...preparingSteps, { id: 8875, step: 4 }];
+  const preparing = flowSnapshot(profile(), ref(anchored, { trackingMainQuest: 8830 }));
   const warning = preparing.warnings.find((row) => row.id === id);
   assert(warning);
-  assert.match(warning.message, /回武当前.*旧版/);
-  assert.match(warning.uncertainty, /v1\.23\.24.*不能保证当前版本/);
-  assert.equal(warning.sources.length, 2);
+  assert.match(warning.message, /回武当前先处理队友任务.*进入后可能限制部分人物邀请和离队/);
+  assert.match(warning.uncertainty, /队伍限制和进行中任务检查.*实际执行、后续解除及未记录的其他入口仍需核对/);
+  assertFlowSources(warning, [
+    'changshengFarewellGame', 'wudangReturnLocksGame', 'shangtingzhuGrowthGame', 'gs48', 'biliLatePrep',
+  ]);
   assert.match(preparing.changes.find((row) => row.id === id).triggerName, /进入山门之前/);
   assert(!preparing.opportunities.some((row) => row.id === id));
   const ended = [{ id: 8830, step: 4 }];
-  assert(flowSnapshot(profile(), ref(ended)).warnings.some((row) => row.id === id));
-  for (const root of guide.rules.find((row) => row.id === id).untilAnyStarted) {
-    for (const state of [1, 2, 4]) {
+  assert(!flowSnapshot(profile(), ref(ended)).warnings.some((row) => row.id === id));
+  const gates = guide.rules.find((row) => row.id === id).untilAnyRecorded;
+  assert.deepEqual(gates, [21502, 5921]);
+  for (const root of gates) {
+    for (const state of [0, 1, 2, 3, 4]) {
       const flow = flowSnapshot(
         profile(),
-        ref([...ended, { id: root, step: state }], { trackingMainQuest: root }),
+        ref([...anchored, { id: root, step: state }], { trackingMainQuest: root }),
       );
       assert(!flow.warnings.some((row) => row.id === id), `${root}/${state} must retire preparation`);
       assert(!flow.changes.some((row) => row.id === id));
@@ -1615,14 +1653,14 @@ test('return-to-Wudang preparation follows the late boundary without calling a s
   }
   for (const state of [0, 3])
     assert(
-      flowSnapshot(profile(), ref([...ended, { id: 5920, step: state }])).warnings.some(
+      flowSnapshot(profile(), ref([...anchored, { id: 5920, step: state }])).warnings.some(
         (row) => row.id === id,
       ),
     );
   assert(!flowSnapshot(profile(), ref([{ id: 5200, step: 1 }])).warnings.some((row) => row.id === id));
-  assert(!flowSnapshot(profile({ referenceMode: 'none' }), ref(ended)).warnings.some((row) => row.id === id));
+  assert(!flowSnapshot(profile({ referenceMode: 'none' }), ref(anchored)).warnings.some((row) => row.id === id));
   assert(
-    !flowSnapshot(profile({ referenceMode: 'slot', saveSlot: '0.sav' }), ref(ended)).warnings.some(
+    !flowSnapshot(profile({ referenceMode: 'slot', saveSlot: '0.sav' }), ref(anchored)).warnings.some(
       (row) => row.id === id,
     ),
   );
@@ -1640,9 +1678,10 @@ test('Yuanqi follow-through remains a lead until the return quest is resolved, w
   assert(lead);
   assert.equal(lead.state, 'unrecorded');
   assert.match(lead.pickup.place, /弟子房.*天剑宗/);
-  assert.match(lead.warning, /前半段.*不等于/);
-  assert.match(lead.uncertainty, /不保证.*必然存活/);
-  assert.equal(lead.sources.length, 3);
+  assert.match(lead.warning, /未完成「点醒元启」.*天佛窟.*元启失控袭击同伴/);
+  assert.match(lead.recommendation.reason, /「回天剑宗」完成也可能只是劝慰，心结仍未解/);
+  assert.match(lead.uncertainty, /不能仅凭20100完成判定心结已解.*最后返回时点及此后全部结局尚未核定/);
+  assertFlowSources(lead, ['yuanqiHeartGame', 'gs49', 'gs50', 'biliLatePrep']);
   const running = flowSnapshot(
     profile(),
     ref([...records, { id: 20100, step: 1 }, { id: 20101, step: 1 }], { trackingMainQuest: 20000 }),
@@ -2048,9 +2087,11 @@ test('Bai rescue recommendation replaces the dangerous default route before deli
     const choice = current.decisions.find((row) => row.id === id);
     assert(choice);
     assert.match(choice.recommendation.action, /临昌.*渊军营寨.*救人.*再回峋谷关/);
-    assert.match(choice.recommendation.reason, /危机解除.*保留白锦.*天罗地网钉/);
-    assert.match(choice.recommendation.tradeoff, /霹雳雷火弹.*绝笔.*不能.*兼得/);
-    assert.match(choice.choices.map((row) => row.effect).join(' '), /白锦获救.*白锦身亡/);
+    assert.match(choice.recommendation.reason, /救人入口会检查背包中未持有渊军军情.*相关结算可能获得天罗地网钉/);
+    assert.match(choice.recommendation.tradeoff, /葬龙谷路线另有霹雳雷火弹与绝笔图鉴线索/);
+    assert.match(choice.choices[0].effect, /危机解除.*可能获得天罗地网钉/);
+    assert.match(choice.choices[1].effect, /可能进入「血染峋谷」.*任务记录描述白锦身亡.*霹雳雷火弹.*另列绝笔图鉴/);
+    assert.match(choice.affectedTasks[1].effect, /两路奖励能否同周目取得尚待确认/);
     assert.match(current.changes.find((row) => row.id === id).affectedTasks[0].effect, /身亡.*不能继续/);
     const sidebar = companionSnapshot(defaults(), catalog, ref(quests, { trackingQuest: 12035 }));
     assert.equal(sidebar.hints[0].type, 'flow-choice');
@@ -2278,7 +2319,31 @@ test('current choice recommendations lead ordinary warnings and follow the track
 
 test('critical recommendations state conditional goals and incompatible rewards instead of a universal best ending', () => {
   const entries = flowSnapshot(profile(), ref([])).guide;
-  for (const entry of entries.filter((row) => row.decisionSteps?.length)) {
+  const criticalIds = [
+    'senior-active-quests', 'elite-active-quests', 'enforcement-active-quests', 'chief-active-quests',
+    'sword-festival-dusk-chest', 'sword-festival-night-before-fair', 'sword-festival-lantern-fair-chest',
+    'sword-festival-night-before-rest', 'wanjie-ask-before-fighting-choice',
+    'huainan-dream-flower-comb-route', 'wanjie-yaoji-hidden-cave',
+    'xungu-night-breakout-choice', 'xungu-find-yaoji-choice', 'tianlong-hidden-passage-chests',
+    'murder-clue-continue-choice', 'gusu-wonton-food-record-choice', 'lost-heirloom-return-choice',
+    'ganquan-prison-before-yixiantian', 'mowen-thankyou-gift-choice', 'early-jingyin-weapon-choice',
+    'bai-jin-rescue-route', 'gusu-performer-first-bowls-choice', 'gusu-performer-iron-arm-choice',
+    'chengyu-stay-choice', 'early-woodcutter-axe-choice', 'early-sun-homesickness-choice',
+    'early-rain-money-choice', 'chenlinxi-critical-choice', 'golden-scorpion-choice', 'kongliang-choice',
+    'tongan-bargain', 'changsheng-formation-choice', 'changsheng-rescue-choice', 'yanfu-investigation-choice',
+    'cold-wuqing-night-choice', 'tianji-rebuild-choice',
+  ];
+  const gated = entries.filter((row) => row.decisionSteps?.length);
+  const neutral = gated.filter((row) => !row.recommendation && row.choices?.length);
+  assert.deepEqual(new Set(neutral.map((row) => row.id)), new Set(['zhou-family-dialogue-choice', 'gusu-rescue-choice']));
+  const stageOnly = gated.filter((row) => !row.recommendation && !row.choices?.length);
+  assert(stageOnly.some((row) => row.id === 'gaibang-duel-unaccepted-sidequests'));
+  assert(stageOnly.every((row) => row.kind === 'stage'));
+  const recommended = gated.filter((row) => row.recommendation);
+  assert.deepEqual(new Set(recommended.map((row) => row.id)), new Set(criticalIds));
+  const ending = entries.find((row) => row.id === 'ending-commitment');
+  assert(ending);
+  for (const entry of [...recommended, ending]) {
     assert(entry.recommendation?.action, entry.id);
     assert(entry.recommendation?.reason, entry.id);
     assert(entry.recommendation?.goal, entry.id);
@@ -2286,13 +2351,17 @@ test('critical recommendations state conditional goals and incompatible rewards 
     assert(entry.sources.length, entry.id);
   }
   const find = (id) => entries.find((row) => row.id === id).recommendation;
-  assert.match(find('chenlinxi-critical-choice').action, /先另存.*义正辞严.*降低10.*共饮.*低于70/);
+  assert.match(find('chenlinxi-critical-choice').action, /先另存.*义正辞严.*共饮前保持好感低于70/);
+  const chen = entries.find((row) => row.id === 'chenlinxi-critical-choice');
+  assert.match(chen.choices.find((option) => option.label === '义正辞严').effect, /好感按−10计算.*实际变化受上限影响/);
+  assert.match(find('chenlinxi-critical-choice').reason, /共饮时重新检查当前好感.*低于70与至少70.*后者可能进入对战/);
   assert.match(find('chenlinxi-critical-choice').tradeoff, /赠礼.*共饮.*恰好70.*对战/);
   assert.match(find('kongliang-choice').goal, /队友.*剧情/);
-  assert.match(find('kongliang-choice').tradeoff, /漫天花雨.*一周目.*不救/);
-  assert.match(find('golden-scorpion-choice').tradeoff, /不能兼走.*灵蝎挂坠.*截脉三式.*三条线/);
+  assert.match(find('kongliang-choice').tradeoff, /漫天花雨.*攻略建议不救.*后续剧情和冷鹰好感/);
+  assert.match(find('golden-scorpion-choice').tradeoff, /消耗一只金蝎.*可能使进行中的异种金蝎、毒物商人失败.*其他来源及路线兼容仍需核对/);
   assert.match(find('ending-commitment').action, /另存.*不愿意/);
-  assert.match(find('ending-commitment').tradeoff, /互斥/);
+  assert.match(find('ending-commitment').reason, /社区攻略.*天机宫、商颂后续.*仍需核对/);
+  assert.match(find('ending-commitment').tradeoff, /另留一份记录.*具体结局条件尚待核对/);
   assert.equal(
     entries.find((row) => row.id === 'ending-commitment').decisionSteps,
     undefined,
@@ -2300,7 +2369,7 @@ test('critical recommendations state conditional goals and incompatible rewards 
   );
 });
 
-test('golden scorpion task material gives a sourced cave route and preserves unique delivery tradeoffs', () => {
+test('golden scorpion task material gives a sourced cave route and keeps the one-scorpion hand-in conditional', () => {
   const reference = (inventory) => {
     const bytes = syntheticSave({
       full: true,
@@ -2328,11 +2397,15 @@ test('golden scorpion task material gives a sourced cave route and preserves uni
   const route = material.routes.find((row) => row.kind === 'combat');
   assert.equal(route.placeId, 'place-75');
   assert.match(route.label, /猴儿林.*无名岩洞/);
-  assert.match(route.detail, /拜师武当.*左上.*山洞.*击败.*娜乌.*柳麻衣/);
-  assert.match(route.efficiency, /已有.*初期可能打不过.*整备.*刷新.*不按普通蝎子/);
-  assert.match(route.uncertainty, /互斥.*不能.*多人/);
-  assert.equal(new Set(route.sources.map((row) => row.author)).size, 2);
-  assert(route.sources.every((row) => row.id.startsWith('material:') && row.date && row.version));
+  assert.match(route.detail, /社区路线记载.*猴儿林左上.*无名岩洞.*战斗后检查背包.*若只有一只.*柳麻衣/);
+  assert.match(route.efficiency, /任务需1只.*战斗可能需要先整备/);
+  assert.match(route.uncertainty, /交付配置消耗1只.*实际执行、其他来源与路线兼容仍需核对/);
+  const community = route.sources.filter((s) => s.author);
+  assert.deepEqual(new Set(community.map((s) => s.author)), new Set(['虚饮茶', '宋确']));
+  assert(community.every((s) => s.date && s.version));
+  assert.deepEqual(route.sources.map((s) => s.id), [
+    'material:material-scorpion-game', 'material:material-scorpion-xu', 'material:material-scorpion-song',
+  ]);
   const owned = flowSnapshot(profile(), reference([{ id: 10498, count: 1 }]))
     .active.find((row) => row.gameId === 16000)
     .steps.find((row) => row.id === 'quest-16006').materials[0];
@@ -2542,11 +2615,23 @@ test('Tianshui merchant pickup uses dated community location only after saved re
   assert.match(merchant.pickup.place, /天水城.*客栈院内.*门口.*社区/);
   assert.equal(merchant.pickup.person, '胡商安东尼');
   assert.match(merchant.pickup.action, /锦缎 10 个/);
-  assert.match(merchant.steps.join(' '), /天青台盏.*1 个/);
-  assert.equal(merchant.sources.length, 2);
-  assert.deepEqual(new Set(merchant.sources.map((row) => row.author)), new Set(['星1辰2之3羽', '虚饮茶']));
-  assert(merchant.sources.every((row) => row.date.startsWith('2025-') && /构建未标/.test(row.version)));
-  assert.match(merchant.uncertainty, /NPC 当前所在位置仍需/);
+  assert.match(merchant.steps.join(' '), /两条路线的交付结算配置扣除天青台盏\s*[×x]?\s*1(?![\d.])(?:\s*个)?/);
+  const outcomes = require('../src/data/codex-details.json').quests;
+  for (const id of [18503, 18505]) {
+    assert.equal(outcomes[id].finish.length, 3);
+    for (const actions of outcomes[id].finish)
+      assert.deepEqual(actions.filter((a) => a.type === 'CItem' && a.id === 10123),
+        [{ type: 'CItem', id: 10123, value: -1 }]);
+  }
+  assertFlowSources(merchant, [
+    'flow064MerchantStar', 'flow064MerchantXu', 'merchantCelebrationGame', 'antoniJadeTradeGame',
+  ]);
+  const community = merchant.sources.filter((row) => row.author);
+  assert.deepEqual(new Set(community.map((row) => row.author)), new Set(['星1辰2之3羽', '虚饮茶']));
+  assert(community.every((row) => row.date.startsWith('2025-') && /构建未标/.test(row.version)));
+  for (const key of ['merchantCelebrationGame', 'antoniJadeTradeGame'])
+    assert.equal(merchant.sources.find((s) => s.id === 'flow:' + key).version, 'Build 21798996');
+  assert.match(merchant.uncertainty, /隐藏条件及 NPC 当前所在位置仍需到游戏中确认/);
   assert(!flow.warnings.some((row) => row.id === 'tianshui-merchant-pickup'));
 
   for (const prerequisite of [undefined, 0, 1, 2, 3]) {
@@ -2578,7 +2663,7 @@ test('merchant acceptance and saved outcomes retire the unaccepted lead while ke
       const reference = flow.guide.find((row) => row.id === 'tianshui-merchant-pickup');
       assert.equal(reference.pickup.personId, 'npc-16030');
       assert.match(reference.pickup.place, /天水城.*客栈/);
-      assert.match(reference.uncertainty, /当前人物在场.*仍需/);
+      assert.match(reference.uncertainty, /地点来自两位2025年社区作者.*客栈院内与门口.*当前人物在场、对话和奖励需在游戏中核对/);
       assert(!flow.decisions.some((row) => row.questId === 18500));
     }
   }
@@ -2812,7 +2897,8 @@ test('native hidden story gates survive enrichment and close a guide pickup wind
   );
   const notice = after.warnings.find((q) => q.id === 'counterattack-window');
   assert.equal(notice.deadlineReached, true);
-  assert.match(notice.message, /反攻前奏的接取条件已不满足/);
+  assert.match(notice.closedWindowSummary, /反攻前奏：默认接取条件不满足/);
+  assert.match(notice.message, /默认接取条件不满足，其他入口尚待确认/);
   assert.equal(notice.failed, false, 'a closed pickup window does not mark the accepted task failed');
   const metadata = enrich(
     readMetadata(
@@ -2901,7 +2987,7 @@ test('the shipped guide warns about the score window and consequential recruitme
     chen.choices.map((choice) => choice.label),
     ['好言相劝', '义正辞严'],
   );
-  assert.match(chen.choices[1].effect, /大于等于70.*对战.*取胜/);
+  assert.match(chen.choices[1].effect, /好感按−10计算，实际变化受上限影响.*共饮时低于70与至少70.*后者可能进入对战/);
 });
 
 test('offline guide cards retain known outcomes rather than relabeling them as unknown', () => {
@@ -2960,6 +3046,6 @@ test('phase changes name the departing companion and consequential guide branche
   );
   assert(banquet.choices.some((row) => /白锦.*羽毛.*冷无情.*翼卫/.test(row.effect)));
   assert(
-    banquet.choices.some((row) => /苦老/.test(row.label) && /火云神掌.*没有玄阳离火功/.test(row.effect)),
+    banquet.choices.some((row) => /苦老/.test(row.label) && /火云神掌.*这条路线在本段不发玄阳离火功/.test(row.effect)),
   );
 });

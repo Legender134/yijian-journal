@@ -49,8 +49,8 @@ test('冷无情 codex displays the real 50 cap condition without the inert zero 
   const section = lockSection(views.detail(index, person.id));
   assert(section);
   assert.deepEqual(
-    [...section.matchAll(/<h3 class="mt">(\d+) 好感<\/h3>/g)].map((m) => m[1]),
-    ['50'],
+    [...section.matchAll(/<h3 class="mt">([^<]+)<\/h3>/g)].map((m) => m[1]),
+    ['未满足时上限 50'],
   );
   assert.match(section, /data-id="quest-12583"[^>]*>诛杀覆海蛟/);
   assert.doesNotMatch(section, /未收录条件/);
@@ -74,7 +74,9 @@ test('codex preserves all four real zero cap unlock conditions', async () => {
     assert.equal(person.friendshipLocks[0].at, 0);
     const before = structuredClone(person.friendshipLocks);
     const section = lockSection(views.detail(index, person.id));
-    assert.match(section, /<h3 class="mt">0 好感<\/h3><div class="world-rule">/);
+    assert.match(section, /<h3 class="mt">未满足时上限 0<\/h3><div class="world-rule">/);
+    const publicQuest = quest === 12304 ? 12280 : quest;
+    assert.ok(section.includes('data-id="quest-' + publicQuest + '"'));
     assert.match(section, new RegExp(esc(person.friendshipLocks[0].requirements[0].name)));
     assert.deepEqual(person.friendshipLocks, before);
   }

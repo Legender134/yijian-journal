@@ -186,6 +186,11 @@ test('actual-state projection adds method without changing learning gates, costs
   }
 });
 test('battle method cannot promote missing resources, locked entries or already learned skills', () => {
+  const saved = metadata('Hell');
+  saved.combat.player.attributes[44] = 29;
+  const savedSkill = make()(saved).people[0].learning.find((i) => i.id === 6);
+  assert.equal(savedSkill.status, 'unknown');
+  assert.equal(savedSkill.checks.find((c) => c.text === '精力待确认').status, 'unknown');
   for (const [vigor, expected] of [
     [29, 'unmet'],
     [30, 'unknown'],
@@ -193,28 +198,33 @@ test('battle method cannot promote missing resources, locked entries or already 
     [60, 'met'],
   ]) {
     const data = metadata('Hell');
+    data.combat.origin = 'live';
     data.combat.player.attributes[44] = vigor;
     const row = make()(data).people[0];
-    assert.equal(row.learning.find((i) => i.id === 6 && i.kind === 'martial').status, expected);
-    assert.equal(row.compare.status, 'met', 'ordinary compare retains its own lower cost');
+    const skill = row.learning.find((i) => i.id === 6 && i.kind === 'martial');
+    assert.equal(skill.checks.find((c) => c.text.startsWith('精力')).status, expected);
+    assert.equal(skill.checks.find((c) => c.code === 'interaction-unverified').status, 'unknown');
+    assert.equal(skill.status, vigor < 30 ? 'unmet' : 'unknown');
+    assert.equal(row.compare.checks.find((c) => c.text === '精力充足').status, 'met');
+    assert.equal(row.compare.status, 'unknown');
   }
   const data = metadata('Hell');
   data.combat.player.skills = [{ id: 6, level: 1 }];
   data.combat.player.skillPoints = 0;
   assert(!make()(data).people[0].learning.some((i) => i.kind === 'martial' && i.id === 6));
-  assert.equal(
-    make()(data).people[0].learning.find((i) => i.id === 5 && i.kind === 'martial').status,
-    'unknown',
-  );
+  const costly = make()(data).people[0].learning.find((i) => i.id === 5 && i.kind === 'martial');
+  assert.equal(costly.status, 'unknown');
+  assert.equal(costly.checks.find((c) => c.text.includes('武学点 0，基础消耗 100')).status, 'unknown');
   const noEntry = structuredClone(world);
   noEntry.people[0].functions = ['Compare'];
-  assert(
-    new Set(
-      createNpcProgressProjector({ world: noEntry, game, contracts: syntheticContracts })(
-        metadata(),
-      ).people[0].learning.map((i) => i.status),
-    ).has('unmet'),
-  );
+  const learning = createNpcProgressProjector({ world: noEntry, game, contracts: syntheticContracts })(
+    metadata(),
+  ).people[0].learning;
+  assert.equal(learning.length, 7);
+  for (const candidate of learning) {
+    assert.equal(candidate.status, 'unknown');
+    assert.equal(candidate.checks.find((c) => c.code === 'interaction-not-declared').status, 'unknown');
+  }
 });
 
 const helpers = {
@@ -232,17 +242,27 @@ test('compact learning UI splits direct and battle counts, folds settlement and 
   const data = make()(metadata('Hell')),
     row = data.people[0],
     views = createNpcProgressViews(helpers);
-  assert.equal(npcLearningSummary(row.learning), '可请教 4 项 · 需比试 3 项');
+  assert.equal(npcLearningSummary(row.learning), '待确认 7 项');
+  assert.match(views.person(row), /待确认 7 项/);
   const html = views.page(data, { tab: 'learning' });
-  assert.match(html, /可请教 4 项 · 需比试 3 项/);
-  assert.match(html, /data-id="skill-6"/);
-  assert.match(html, /data-learning-status="met">需比试/);
+  const details = html.match(/<li>[\s\S]*?<\/li>/g);
+  for (const id of [1, 2, 3, 4, 5, 6]) {
+    const detail = details.find((entry) => entry.includes('data-id="skill-' + id + '"'));
+    assert.ok(detail, 'Missing learning detail for skill ' + id);
+    assert.match(detail, /data-learning-status="unknown">待确认/);
+    if (id >= 4) assert.match(detail, /待确认 · 需比试/);
+    else assert.doesNotMatch(detail, /需比试/);
+  }
   assert.equal((html.match(/武学初学 1 级/g) || []).length, 1);
   assert.match(html, /比试获胜才扣请教消耗/);
-  assert.match(html, /<details[^>]*npc-learning-10[^>]*><summary>请教内容/);
-  row.learning = row.learning.filter((i) => i.consultation?.method === 'battle');
-  const allBattle = views.page(data, { tab: 'learning' });
+  assert.match(html, /<details[^>]*npc-learning-10[^>]*><summary>请教候选 · 7 项/);
+  const met = row.learning.map((candidate) => ({ ...candidate, status: 'met', checks: [] }));
+  const renderMet = (learning) => views.page({ ...data, learning: [{ ...row, learning }] }, { tab: 'learning' });
+  assert.equal(npcLearningSummary(met), '可请教 4 项 · 需比试 3 项');
+  assert.match(renderMet(met), /可请教 4 项 · 需比试 3 项/);
+  const allBattle = renderMet(met.filter((i) => i.consultation?.method === 'battle'));
   assert.match(allBattle, /需比试 3 项/);
+  assert.match(allBattle, /data-learning-status="met">需比试</);
   assert.doesNotMatch(allBattle, /（需比试）/);
   assert.doesNotMatch(allBattle, /可请教 3 项|必胜|已学会|失败.*零消耗/);
   const unknown = make()(metadata(null));
@@ -252,7 +272,7 @@ test('compact learning UI splits direct and battle counts, folds settlement and 
     '待确认 1 项',
   );
 });
-test('skill codex uses the same method and excludes story-only skills from consultation cues', async () => {
+test('skill codex qualifies unconfirmed eligibility and preserves default-list exclusions', async () => {
   const { encyclopedia } = require('../src/core/game-data.cjs');
   const { createCodexDetailViews } = await import('../src/renderer/codex-detail-views.js');
   const index = encyclopedia(),
@@ -277,8 +297,15 @@ test('skill codex uses the same method and excludes story-only skills from consu
       assert.match(html, /初学 1 级/);
     }
   }
-  const blocked = index.entries.find((e) => e.id === 'skill-480');
-  const html = views.skill(index, blocked, { people: [], difficulty: 'Hell' });
-  assert.match(html, /不可常规请教/);
-  assert.doesNotMatch(html, /需比试|初学 1 级/);
+  const fan = index.entries.find((e) => e.id === 'skill-480');
+  assert.equal(index.skillConsultation[480].openForPlayer, false);
+  assert.equal(index.skillConsultation[480].excluded, false);
+  const html = views.skill(index, fan, { people: [], difficulty: 'Hell' });
+  assert.match(html, /<summary>请教条件 · 资格待确认<\/summary>/);
+  assert.match(html, /若可请教，品质对应好感 70 · 需比试/);
+  assert.match(html, /初学 1 级；比试获胜才扣请教消耗/);
+  assert.equal(index.skillConsultation[866].excluded, true);
+  const excluded = views.skill(index, index.entries.find((e) => e.id === 'skill-866'), { people: [], difficulty: 'Hell' });
+  assert.match(excluded, /请教条件 · 默认列表通常不显示/);
+  assert.doesNotMatch(excluded, /需比试|初学 1 级|class="detail-block skill-teachers"/);
 });

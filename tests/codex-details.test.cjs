@@ -289,11 +289,20 @@ test('real task effects connect reward item, hand-in costs, recipient and exact 
 test('skill detail includes proven affinity, base cost, growth and exact learning routes without inventing readiness', async () => {
   const { createGameViews } = await import('../src/renderer/game-views.js');
   const index = encyclopedia();
-  const html = createGameViews(helpers).detail(index, 'skill-101');
+  const gameView = createGameViews(helpers);
+  const html = gameView.detail(index, 'skill-101');
   assert.match(html, /好感 60/);
   assert.match(html, /基础消耗 1300 武学点/);
   assert.match(html, /可能减免/);
-  assert.match(html, /各级属性提升/);
+  for (const [drawer, levelEffect] of [
+    [html, /<strong>1 级<\/strong><span>剑法精通 \+0\.6 点<\/span>/],
+    [gameView.detail(index, 'skill-800'), /<strong>1 级<\/strong><span>经脉点 \+16 点<\/span>/],
+  ]) {
+    const growth = drawer.match(/<details class="detail-block skill-growth">([\s\S]*?)<\/details>/)?.[1];
+    assert(growth);
+    assert.match(growth, /<summary>各级修炼效果（资料）<\/summary>/);
+    assert.match(growth, levelEffect);
+  }
   assert.match(html, /请教线索/);
   assert.doesNotMatch(html, />可请教</);
   const { createCodexDetailViews } = await import('../src/renderer/codex-detail-views.js');

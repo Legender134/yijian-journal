@@ -187,7 +187,10 @@ async function collectionQuantityJourney() {
   const card = page.locator('[data-journey-id="' + action.id + '"]');
   assert.match(await card.innerText(), /需 10 · 已保存持有 4/);
   assert.match(await card.locator('h3').innerText(), /采集铁矿石 10 个/);
-  await card.locator('[data-action="journey-itinerary-add"]').click();
+  const addCollection = card.locator('[data-action="journey-itinerary-add"]');
+  await reveal(addCollection);
+  assert.equal(await addCollection.isVisible(), true);
+  await addCollection.click();
   p = await until((p) => p.journey.itinerary.steps.some((s) => s.actionId === action.id));
   const selection = p.journey.itinerary.steps.find((s) => s.actionId === action.id);
   const todoAction = journeyPlan(p, null).actions.find((a) => a.kind === 'todo');
@@ -302,9 +305,10 @@ async function collectionQuantityJourney() {
   assert.match(await page.locator('[data-itinerary]').innerText(), /铁矿石 × 12/);
   assert.match(await page.locator('[data-itinerary]').innerText(), /给掌柜留用的铁矿石/);
   await page.screenshot({ path: resultPath('item-quantity-restarted.png') });
-  await page
-    .locator('[data-journey-id="' + todoAction.id + '"] [data-action="journey-itinerary-add"]')
-    .click();
+  const addTodo = page.locator('[data-journey-id="' + todoAction.id + '"] [data-action="journey-itinerary-add"]');
+  await reveal(addTodo);
+  assert.equal(await addTodo.isVisible(), true);
+  await addTodo.click();
   checks.push(
     '图鉴物品默认1件，明确编辑10件并对照持有4；数量草稿冷重启、超限拒绝、同目标另存并发保护、已选行程/搜索/小窗同步12件且重启保留；普通/任务/配方目标不显示件数',
   );
@@ -436,7 +440,10 @@ async function collectionQuantityJourney() {
       await page.locator('[data-journey-id="' + questAction.id + '"] [data-itinerary-place]').inputValue(),
       picked,
     );
-    await page.locator('[data-action="journey-itinerary-add"][data-id="' + questAction.id + '"]').click();
+    const addQuest = page.locator('[data-action="journey-itinerary-add"][data-id="' + questAction.id + '"]');
+    await reveal(addQuest);
+    assert.equal(await addQuest.isVisible(), true);
+    await addQuest.click();
     p = await until((p) =>
       p.journey.itinerary.steps.some((r) => r.actionId === questAction.id && r.placeId === picked),
     );

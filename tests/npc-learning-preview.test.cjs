@@ -31,7 +31,7 @@ const helpers = {
 test('no-Consult variants never promise learnable upgrades in hover or detail', async () => {
   const [{ createNpcProgressViews }, { createEntityReferences }] = await loaded;
   const index = encyclopedia(),
-    project = createNpcProgressProjector({ world, game, contracts });
+    project = createNpcProgressProjector({ world, game, contracts, itemStats: require('../src/data/item-stats.json') });
   const attrs = { 1: 100, 2: 100, 3: 100, 4: 100, 5: 40, 44: 100, 27: 5, 48: 0, 61: 0, 63: 0, 65: 0, 67: 0 };
   for (const id of [10011, 9001]) {
     const person = world.people.find((p) => p.gameId === id);
@@ -59,14 +59,21 @@ test('no-Consult variants never promise learnable upgrades in hover or detail', 
       data = project(input),
       row = data.people[0];
     assert(row.learning.length > 0);
-    assert(row.learning.every((i) => i.status === 'unmet'));
+    for (const candidate of row.learning) {
+      assert.equal(candidate.checks.find((c) => c.code === 'interaction-not-declared').status, 'unknown');
+      const independentlyBlocked = candidate.checks.some((c) => c.code !== 'interaction-not-declared' && c.status === 'unmet');
+      assert.equal(candidate.status, independentlyBlocked ? 'unmet' : 'unknown');
+    }
+    const pending = row.learning.filter((candidate) => candidate.status === 'unknown').length;
+    assert(pending > 0);
     const refs = createEntityReferences({ ...helpers, index: () => index }),
       html = refs.preview('npc-' + id, { npcProgress: data });
-    assert.match(html, /请教受限/);
-    assert.match(html, /请教[^<]*暂无入口/);
-    assert.doesNotMatch(html, /可提升|可请教 \d+ 项|待确认 \d+ 项/);
-    assert.match(createNpcProgressViews(helpers).person(row), /请教受限/);
-    if (id === 10011) assert.match(html, /赠礼、请教：暂无入口/);
+    for (const surface of [html, createNpcProgressViews(helpers).person(row)]) {
+      assert.ok(surface.includes('待确认 ' + pending + ' 项'));
+      assert.match(surface, /请教：固定资料无常规入口，当前情况待确认/);
+      assert.doesNotMatch(surface, /可提升|可请教 \d+ 项/);
+    }
+    if (id === 10011) assert.match(html, /赠礼、请教：固定资料无常规入口，当前情况待确认/);
     assert.deepEqual(input, before);
   }
 });
@@ -126,9 +133,11 @@ test('unobserved actor previews retain known missing operations without advertis
   const refs = createEntityReferences({ ...helpers, index: () => index });
   for (const id of [8500, 10011, 10309, 19112]) {
     const html = refs.preview('npc-' + id);
-    assert.match(html, /赠礼[^<]*暂无入口/);
+    assert.match(html, /赠礼(?:、请教)?：固定资料无常规入口，当前情况待确认/);
     assert.doesNotMatch(html, /赠礼偏好/);
-    if (id === 10011) assert.match(html, /赠礼、请教：暂无入口/);
+    const entry = index.entries.find((e) => e.id === 'npc-' + id);
+    if (entry.hobbies.length) assert.ok(html.includes('初始偏好：' + entry.hobbies.join('、')));
+    if (id === 10011) assert.match(html, /赠礼、请教：固定资料无常规入口，当前情况待确认/);
   }
-  assert.doesNotMatch(refs.preview('npc-9001'), /赠礼[^<]*暂无入口/);
+  assert.doesNotMatch(refs.preview('npc-9001'), /赠礼[^<]*固定资料无常规入口/);
 });

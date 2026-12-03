@@ -126,9 +126,9 @@ test('observed item sources use remaining private items and keep only unobserved
   assert.deepEqual({ index, progress }, before);
   progress.people[2].remainingItems = [];
   const empty = view.holders(index, { gameId: 9 }, progress);
-  assert.match(empty, /已读取的人物中暂未发现此私物/);
-  assert.match(empty, /<summary>现场未发现持有者 · 未核对线索 1<\/summary>/);
-  assert.doesNotMatch(empty, /data-id="npc-4"/);
+  assert.match(empty, /<summary>现场未发现普通比武候选 · 未核对线索 1<\/summary>/);
+  assert.match(empty, /data-item-private-candidates[^>]*>.*data-id="npc-3"/s);
+  assert.doesNotMatch(empty, /data-id="npc-[124]"/);
 });
 
 test('item sources retain every observed holder and escape current place and interaction hints', async () => {
