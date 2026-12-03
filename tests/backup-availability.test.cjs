@@ -6,9 +6,8 @@ const fs = require('node:fs'),
   path = require('node:path');
 const { Saves } = require('../src/core/saves.cjs');
 const { AutoBackup } = require('../src/core/auto-backup.cjs');
-const { protectionStatus } = require('../src/core/protection-status.cjs');
 const { listPending: pendingBackupCare } = require('../src/core/backup-care.cjs');
-const vm = require('node:vm');
+const { createOverviewService } = require('../src/main/overview-service.cjs');
 function fixture(t) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-backup-availability-'));
   t.after(() => {
@@ -135,39 +134,31 @@ test('an outage observed by health invalidates cached protection before reconnec
   const settle = () => {
     for (const job of jobs.splice(0)) if (job.active) job.fn();
   };
-  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8'),
-    start = main.indexOf('function autoBackupBlocked('),
-    end = main.indexOf('\nfunction sendAction(', start),
-    context = {
-      fs,
-      saves,
-      store,
-      autoBackup: auto,
-      protectionStatus,
-      pendingBackupCare,
-      bridge: { summary: () => ({ enabled: false }), connected: () => false },
-      timeline: { data: { enabled: false } },
-      quitRequested: false,
-      protectionJobPromise: null,
-      tray: null,
-      activity: null,
-    };
-  assert(start >= 0 && end > start);
-  vm.createContext(context);
-  vm.runInContext(main.slice(start, end) + '\nthis.readHealth = health;', context);
+  const runtime = {
+    saves,
+    store,
+    autoBackup: auto,
+    bridge: { summary: () => ({ enabled: false }), connected: () => false },
+    timeline: { data: { enabled: false } },
+    quitRequested: false,
+    protectionJobPromise: null,
+    tray: null,
+    activity: null,
+  };
+  const { health: readHealth } = createOverviewService(runtime, {});
   auto.check();
   settle();
   const originalId = auto.lastBackup.id;
-  assert.equal(context.readHealth().protection.ready, true);
+  assert.equal(readHealth().protection.ready, true);
   const parked = path.join(base, 'parked-backups');
   fs.renameSync(root, parked);
   fs.writeFileSync(root, 'offline synthetic root');
-  assert.equal(context.readHealth().backupUnavailable, true);
+  assert.equal(readHealth().backupUnavailable, true);
   assert.equal(auto.lastBackup, null, 'inspection alone invalidates the cache without an auto timer tick');
   auto.check();
-  context.readHealth();
+  readHealth();
   auto.check();
-  context.readHealth();
+  readHealth();
   assert.equal(
     events.filter((event) => event.type === 'error').length,
     1,
@@ -176,7 +167,7 @@ test('an outage observed by health invalidates cached protection before reconnec
   fs.unlinkSync(root);
   fs.renameSync(parked, root);
   fs.writeFileSync(path.join(root, originalId, 'files', '1.sav'), 'damaged while disconnected');
-  assert.equal(!!context.readHealth().protection.ready, false);
+  assert.equal(!!readHealth().protection.ready, false);
   let verifications = 0;
   const verify = saves.verify.bind(saves);
   saves.verify = (...args) => {
@@ -186,13 +177,13 @@ test('an outage observed by health invalidates cached protection before reconnec
   auto.check();
   assert.equal(verifications, 1, 'reconnection must verify the remembered copy');
   assert.equal(
-    !!context.readHealth().protection.ready,
+    !!readHealth().protection.ready,
     false,
     'a damaged copy cannot restore the green status',
   );
   settle();
   assert.notEqual(auto.lastBackup.id, originalId);
-  assert.equal(context.readHealth().protection.ready, true);
+  assert.equal(readHealth().protection.ready, true);
   assert.equal(
     saves.verify(auto.lastBackup.id).buffers.get('1.sav').toString(),
     'synthetic original progress',

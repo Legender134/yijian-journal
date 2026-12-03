@@ -11,7 +11,9 @@ const { bindHistoricalBackup } = require('../src/core/migration-recovery.cjs');
 const { WindowLayout } = require('../src/core/window-layout.cjs');
 const catalog = require('../src/data/catalog.cjs');
 const repo = path.join(__dirname, '..');
-const main = fs.readFileSync(path.join(repo, 'src/main.cjs'), 'utf8');
+const { registerJournalHandlers } = require('../src/main/ipc-journal-handlers.cjs');
+const { registerProtectionHandlers } = require('../src/main/ipc-protection-handlers.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 const renderer = fs.readFileSync(path.join(repo, 'src/renderer/app.js'), 'utf8').replace(/\r\n/g, '\n');
 const recovery = fs.readFileSync(path.join(repo, 'src/renderer/startup-recovery.js'), 'utf8');
 
@@ -30,13 +32,6 @@ function section(source, start, end) {
   const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
-}
-function handler(name, next, context) {
-  let run;
-  vm.runInNewContext(section(main, "    handle('" + name + "'", "    handle('" + next + "'"), {
-    ...context, handle: (_, callback) => { run = callback; },
-  });
-  return run;
 }
 function saveFixture(dir) {
   const source = path.join(dir, 'SaveGames');
@@ -114,9 +109,9 @@ function exportFixture(t) {
   store.setPath('savePath', game);
   store.setPath('steamPath', install);
   const { exportJournal } = require('../src/core/journal-export.cjs');
-  const run = (file, packaged = true, options = {}) => handler('export', 'import', {
+  const run = (file, packaged = true, options = {}) => registeredHandler(registerJournalHandlers, 'export', {
     exportJournal, store, saves: { root: backup }, game: null, detected: () => [],
-    path, process: { env: { LOCALAPPDATA: dir } },
+    env: { LOCALAPPDATA: dir },
     app: { isPackaged: packaged, getAppPath: () => install,
       getPath: (key) => ({ userData, exe: path.join(install, 'journal.exe') })[key] },
     owner: () => null, dialog: { showSaveDialog: async () => ({ filePath: file }) },
@@ -321,11 +316,11 @@ test('historical journal replacement rechecks the live Store revision immediatel
   const historical = store.get();
   historical.profiles[0].notes = 'history';
   const context = { crypto, store, broadcast() {}, companion: null };
-  const mutate = handler('mutate', 'refresh', context);
+  const mutate = registeredHandler(registerJournalHandlers, 'mutate', context);
   for (const phase of ['dialog', 'recheck', 'unchanged']) {
     let reads = 0;
     const edit = () => mutate({}, { type: 'note', value: phase });
-    const use = handler('protection-use-journal', 'protection-restore', {
+    const use = registeredHandler(registerProtectionHandlers, 'protection-use-journal', {
       ...context, owner: () => null, protectionJob: (_, work) => work(),
       protectionArchives: { async history() {
         if (++reads === 2 && phase === 'recheck') edit();
@@ -362,6 +357,38 @@ test('healthy cold starts preserve both JSON generations byte-for-byte even with
   assert.throws(() => store.mutate({ type: 'note', value: 'failed' }), /write refused/);
   assert.equal(store.revision, 2);
   assert.equal(store.get().profiles[0].notes, 'second');
+});
+
+test('ordinary journal import rechecks edits and protection work after its confirmation dialog', async (t) => {
+  const directory = fixture(t);
+  const store = new Store(path.join(directory, 'userdata'), catalog);
+  const incoming = store.get();
+  incoming.profiles[0].notes = 'from export';
+  const file = path.join(directory, 'import.json');
+  fs.writeFileSync(file, JSON.stringify(incoming));
+  for (const concurrent of ['picker-edit', 'edit', 'protection']) {
+    const expectedNote = concurrent === 'picker-edit' ? 'picker edit' : 'newer edit';
+    const runtime = {
+      store,
+      owner: () => null,
+      broadcast: () => assert.fail('rejected import published state'),
+      dialog: {
+        showOpenDialog: async () => {
+          if (concurrent === 'picker-edit') store.mutate({ type: 'note', value: 'picker edit' });
+          return { filePaths: [file] };
+        },
+        showMessageBox: async () => {
+          if (concurrent === 'edit') store.mutate({ type: 'note', value: 'newer edit' });
+          else if (concurrent === 'protection') runtime.protectionJobPromise = Promise.resolve();
+          return { response: 1 };
+        },
+      },
+    };
+    const run = registeredHandler(registerJournalHandlers, 'import', runtime);
+    await assert.rejects(run({}), concurrent === 'protection' ? /正在处理保护资料/ : /确认期间.*修改/);
+    assert.equal(new Store(store.dir, catalog).get().profiles[0].notes, expectedNote);
+    assert.equal(fs.readdirSync(store.dir).some((name) => name.startsWith('journal-before-import-')), false);
+  }
 });
 test('same-millisecond journal imports sync two distinct exclusive backups before committing', (t) => {
   const store = new Store(fixture(t), catalog), original = store.get();
@@ -1040,7 +1067,7 @@ test('readPlain binds the directory even when a replacement directory contains t
 
 test('compatible historical journal changed during confirmation cannot replace the preview', async (t) => {
   const store = new Store(fixture(t), catalog), historical = store.get(), before = contents(store.dir);
-  const use = handler('protection-use-journal', 'protection-restore', {
+  const use = registeredHandler(registerProtectionHandlers, 'protection-use-journal', {
     crypto, store, owner: () => null, protectionJob: (_, work) => work(),
     protectionArchives: { history: async () => ({ compatible: true, journal: historical }) },
     dialog: { showMessageBox: async () => {

@@ -121,7 +121,10 @@ test('real EIO distinguishes initial recording, failure recording, and recording
 });
 
 const renderer = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
+const { pathToFileURL } = require('node:url');
+const { createIpcGuard, htmlPath } = require('../src/main/ipc-guard.cjs');
+const { registerProtectionHandlers } = require('../src/main/ipc-protection-handlers.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 function section(source, start, end) {
   const a = source.indexOf(start),
     b = source.indexOf(end, a);
@@ -283,17 +286,10 @@ test('existing export IPC emits only bounded receipt fields', async () => {
       },
     },
     protectionJobPromise: null,
-    validUrl: () => true,
-    protectionExportReceipt,
     error: Object.assign(Error('wrapped publication error'), { code: 'EPERM', exportResult: receipt }),
   };
-  vm.createContext(context);
-  vm.runInContext(
-    section(main, 'function handle(name, fn) {', '\nfunction checkedBackup(') +
-      '\nhandle("protection-export", () => { throw error; });',
-    context,
-  );
-  const senderFrame = { url: 'synthetic://renderer' },
+  createIpcGuard(context, context).handle('protection-export', () => { throw context.error; });
+  const senderFrame = { url: pathToFileURL(htmlPath).href },
     event = { senderFrame, sender: { mainFrame: senderFrame } };
   const response = await handler(event);
   assert.equal(response.exportResult.message, receipt.message);
@@ -308,31 +304,22 @@ test('existing export IPC emits only bounded receipt fields', async () => {
   );
 });
 test('publication compatibility wrapping preserves the durable failure receipt', async () => {
-  let exportHandler;
   const receipt = failureReceipt();
   const context = {
-    handle: (name, handler) => {
-      assert.equal(name, 'protection-export');
-      exportHandler = handler;
-    },
     protectionJob: (_label, work) => work(),
-    pendingBackupCare: () => [],
+    listBackupCare: () => [],
     saves: {},
     dialog: { showSaveDialog: async () => ({ canceled: false, filePath: 'synthetic-target' }) },
     owner() {},
-    path,
     isTest: true,
     app: { getPath: () => 'synthetic-userdata' },
     recoveredIsolation: null,
-    Date,
     protectionArchives: { assertSeparated() {} },
-    protectionExportReceipt,
-    exportComplete: async () => {
+    exportCollection: async () => {
       throw Object.assign(Error('synthetic ENOTSUP'), { code: 'ENOTSUP', exportResult: receipt });
     },
   };
-  vm.createContext(context);
-  vm.runInContext(section(main, "    handle('protection-export',", "    handle('backup-lock',"), context);
+  const exportHandler = registeredHandler(registerProtectionHandlers, 'protection-export', context);
   await assert.rejects(exportHandler({}), (error) => {
     assert.ok(error.message.includes('NTFS'));
     assert.equal(error.exportResult, receipt);

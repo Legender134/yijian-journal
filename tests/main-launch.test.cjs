@@ -1,15 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-const start = main.indexOf('async function launchGame() {');
-const end = main.indexOf('\napp.setName(', start);
-assert.ok(start > 0 && end > start);
-const launch = main.slice(start, end);
+const { createBridgeActions } = require('../src/main/ipc-bridge-handlers.cjs');
 
 function fixture(flags = {}) {
   const calls = [];
@@ -36,9 +28,8 @@ function fixture(flags = {}) {
     },
     resultFeedback: (level, message) => calls.push({ level, message }),
   };
-  vm.createContext(context);
-  vm.runInContext(launch + '\nthis.launch = launchGame;', context);
-  return { calls, launch: context.launch };
+  const { launchGame } = createBridgeActions(context, { ...context, gameCache: { invalidate() {} } });
+  return { calls, launch: launchGame };
 }
 
 test('every launch entry refuses busy, interrupted and exiting protection states before Steam', async () => {

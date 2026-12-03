@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
-const vm = require('node:vm');
+const { registerProtectionHandlers } = require('../src/main/ipc-protection-handlers.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 const crypto = require('node:crypto');
 const catalog = require('../src/data/catalog.cjs');
 const { defaults } = require('../src/core/store.cjs');
@@ -88,18 +89,12 @@ async function exportedNode(file, targetDirectory, node) {
   assert.deepEqual(archived.bytes, node.bytes);
 }
 async function exportFromMain(machine, marker, file) {
-  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-  const start = main.indexOf("    handle('protection-export',");
-  const end = main.indexOf("    handle('backup-lock',", start);
-  assert.ok(start >= 0 && end > start);
-  let handler;
-  vm.runInNewContext(main.slice(start, end), {
-    handle: (_name, run) => { handler = run; },
+  const handler = registeredHandler(registerProtectionHandlers, 'protection-export', {
     app: { getPath: () => machine.dataRoot },
     dialog: { showSaveDialog: async () => ({ canceled: false, filePath: file }) },
-    isTest: true, owner() {}, path, saves: {}, pendingBackupCare: () => [], resultFeedback() {},
+    isTest: true, owner() {}, saves: {}, listBackupCare: () => [], resultFeedback() {},
     protectionJob: (_label, run) => run(), protectionArchives: machine.archives, recoveredIsolation: marker,
-    exportComplete: async (options) => {
+    exportCollection: async (options) => {
       assert.equal(options.timelineDirectory, marker?.timelineDirectory || 'game-timeline');
       return complete.exportComplete(options);
     },

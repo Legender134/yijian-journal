@@ -1,13 +1,8 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-const start = source.indexOf("    handle('mutate', (_event, command) => {"),
-  end = source.indexOf("    handle('refresh',", start);
-assert(start >= 0 && end > start);
+const { registerJournalHandlers } = require('../src/main/ipc-journal-handlers.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 function setup() {
   const writes = [],
     events = [],
@@ -16,12 +11,7 @@ function setup() {
       profiles: [{ id: 'current-profile' }, { id: 'old-profile' }],
       settings: { autoBackup: false },
     };
-  let handler;
-  vm.runInNewContext(source.slice(start, end), {
-    handle: (name, callback) => {
-      assert.equal(name, 'mutate');
-      handler = callback;
-    },
+  const handler = registeredHandler(registerJournalHandlers, 'mutate', {
     store: {
       get: () => structuredClone(state),
       mutate: (command) => {

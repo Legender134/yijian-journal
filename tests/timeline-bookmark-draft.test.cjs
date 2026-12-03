@@ -9,7 +9,8 @@ const root = path.resolve(__dirname, '..');
 const { Timeline } = require(path.join(root, 'src/core/timeline.cjs'));
 const { Activity } = require(path.join(root, 'src/core/activity.cjs'));
 const { syntheticSave } = require(path.join(root, 'tests/fixtures.cjs'));
-const mainSource = fs.readFileSync(path.join(root, 'src/main.cjs'), 'utf8');
+const { registerBridgeHandlers } = require('../src/main/ipc-bridge-handlers.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 const rendererSource = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
 function section(source, start, end) {
   const a = source.indexOf(start),
@@ -35,12 +36,7 @@ function setup(t) {
   const activity = new Activity(dir),
     draft = { label: '尚未提交的名称', note: '草稿备注 <保留原文>' };
   activity.draft(record.id, draft);
-  let update;
-  vm.runInNewContext(section(mainSource, "    handle('timeline-update',", "    handle('timeline-release',"), {
-    handle: (name, fn) => {
-      assert.equal(name, 'timeline-update');
-      update = fn;
-    },
+  const update = registeredHandler(registerBridgeHandlers, 'timeline-update', {
     timeline,
     activity,
     broadcast: () => {},

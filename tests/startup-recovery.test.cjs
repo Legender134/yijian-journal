@@ -1,4 +1,6 @@
 'use strict';
+const { createOverviewService } = require('../src/main/overview-service.cjs');
+const { initializeApp } = require('../src/main/startup-controller.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -307,17 +309,40 @@ test('recovery preload exposes no ordinary business or path-bearing IPC', () => 
   assert.match(recoveryError(Error('Unsupported protection package')), /未通过完整校验/);
   assert.match(recoveryError(Object.assign(Error('disk'), { code: 'ENOSPC' })), /磁盘空间/);
 });
+test('startup cancellation keeps the recovery window isolated from ordinary IPC and preserves both journals', async (t) => {
+  const f = fixture(t);
+  const runtime = {};
+  const window = {};
+  const calls = [];
+  let answer;
+  const decision = new Promise((resolve) => { answer = resolve; });
+  const startup = initializeApp(runtime, {
+    app: { getPath: () => f.data, quit: () => calls.push('quit') },
+    isTest: true,
+    recoverJournal: ({ onWindow }) => {
+      onWindow(window);
+      return decision;
+    },
+    registerHandlers: () => calls.push('registered ordinary IPC'),
+    openWindows: () => calls.push('opened ordinary windows'),
+    dialog: { showErrorBox: (_title, error) => assert.fail(error) },
+  });
+  assert.equal(runtime.startupRecoveryActive, true);
+  assert.equal(runtime.recoveryWindow, window);
+  assert.equal(runtime.store, undefined);
+  assert.deepEqual(calls, []);
+  answer(false);
+  await startup;
+  assert.equal(runtime.recoveryWindow, null);
+  assert.deepEqual(calls, ['quit']);
+  unchanged(f);
+});
+
 test('persisted recovery gate prevents automatic save discovery before and after a journal restart', async (t) => {
-  const vm = require('node:vm'),
-    f = fixture(t),
+  const f = fixture(t),
     recovery = new StartupRecovery(f.data, catalog);
   const preview = await recovery.preview('json', f.file);
   await recovery.confirm(preview.token);
-  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-  const start = main.indexOf('function connectDetectedSaves() {'),
-    end = main.indexOf('\nfunction refreshGameEnvironment()', start);
-  assert.ok(start >= 0 && end > start);
-  const code = main.slice(start, end) + '\nconnectDetectedSaves();';
   for (let attempt = 0; attempt < 2; attempt++) {
     let discovers = 0,
       configures = 0;
@@ -328,13 +353,13 @@ test('persisted recovery gate prevents automatic save discovery before and after
       bridge: null,
       store: new Store(f.data, catalog),
       timeline: { data: { pending: null }, configure: () => configures++ },
-      detected: () => {
+      discoverFolders: () => {
         discovers++;
         return [];
       },
-      selectSaveFolder: () => 'must-not-connect',
+      selectFolder: () => 'must-not-connect',
     };
-    vm.runInNewContext(code, context);
+    createOverviewService(context, { ...context, app: { getPath: () => f.data } }).connectDetectedSaves();
     assert.equal(discovers, 0);
     assert.equal(configures, 0);
     assert.equal(context.store.get().settings.savePath, '');
