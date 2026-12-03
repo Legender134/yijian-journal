@@ -180,7 +180,9 @@ const shot = async (name) => {
       await win.locator('.person-gifts > summary').click();
     await win.locator('.person-gifts').filter({ hasText: '背包中暂无符合条件的物品' }).waitFor();
     await selectProgress(win, '3.sav');
-    assert.ok((await win.locator('.person-gifts').innerText()).includes('符合偏好的物品'));
+    if (await win.locator('.person-gifts:not([open])').count())
+      await win.locator('.person-gifts > summary').click();
+    assert.ok((await win.locator('.person-gifts').innerText()).includes('偏好及特殊礼物'));
     await win.locator('[data-action="world-person"]').click();
     assert.equal(await win.locator('#world-search').inputValue(), '卫霍');
     assert.ok(await win.locator('.world-quest-card').count());

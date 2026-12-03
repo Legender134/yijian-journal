@@ -55,6 +55,10 @@ delete env.ELECTRON_RUN_AS_NODE;
     await small.locator('.companion-tabs [data-id="database"]').click();
     await chooseCodexKind(small, '地点');
     await small.locator('.place-map-frame').waitFor();
+    await small.waitForFunction(() => {
+      const box = document.querySelector('.place-map-frame')?.getBoundingClientRect();
+      return !!box && box.height > 100;
+    });
     assert.ok(
       (await small.locator('.place-map-frame').boundingBox()).height > 100,
       'map is not collapsed by global icon styles',

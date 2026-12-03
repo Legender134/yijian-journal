@@ -222,6 +222,8 @@ async function searchHelp(target, size) {
     const action = plan.data.actions.find((row) => row.questId === 'quest-11077');
     assert(action);
     const card = page.locator('[data-journey-id="' + action.id + '"]');
+    if (await card.locator('details.journey-selection:not([open])').count())
+      await card.locator('details.journey-selection > summary').click();
     const choice = card.locator('[data-itinerary-place]');
     await choice.focus();
     await page.keyboard.press('Home');
