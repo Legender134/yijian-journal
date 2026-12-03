@@ -151,12 +151,9 @@ async function pendingClearChecks(companion) {
   const first = '  第一轮尚未自动保存\n<script>literal</script>  ';
   const second = '\n第二轮尚未自动保存\n';
   const remote = '另一窗口已保存的新正文';
-  await app.evaluate(({ ipcMain }) => {
-    const channel = 'journal:mutate',
-      original = ipcMain._invokeHandlers.get(channel);
-    globalThis.noteClearGate = { original, held: false, release: null, commands: [] };
-    ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, async (event, command) => {
+  await app.evaluate(() => {
+    globalThis.noteClearGate = { held: false, release: null, commands: [] };
+    globalThis.__yijianTestIpc.wrap('journal:mutate', async (original, event, command) => {
       if (command.type === 'note') {
         globalThis.noteClearGate.commands.push(structuredClone(command));
         if (!globalThis.noteClearGate.held) {
@@ -195,10 +192,10 @@ async function pendingClearChecks(companion) {
       '第一轮清空回执延后时再次输入/清空并续写，旧回执不消费新草稿；双窗口较新正文与两份清空全文均保留',
     );
   } finally {
-    await app.evaluate(({ ipcMain }) => {
+    await app.evaluate(() => {
       globalThis.noteClearGate.release?.();
-      ipcMain.removeHandler('journal:mutate');
-      ipcMain.handle('journal:mutate', globalThis.noteClearGate.original);
+      globalThis.__yijianTestIpc.restore('journal:mutate');
+      delete globalThis.noteClearGate;
     });
   }
   await page.locator('#note').fill(original);

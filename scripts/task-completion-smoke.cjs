@@ -68,7 +68,12 @@ async function capture(page, name) {
   try {
     const env = { ...process.env, YIJIAN_TEST_DATA: data };
     delete env.ELECTRON_RUN_AS_NODE;
-    app = await _electron.launch({ executablePath: require('electron'), args: [base], cwd: base, env });
+    app = await _electron.launch({
+      executablePath: process.env.YIJIAN_EXECUTABLE || require('electron'),
+      args: process.env.YIJIAN_EXECUTABLE ? [] : [base],
+      cwd: base,
+      env,
+    });
     app.on('window', (page) => page.on('pageerror', (error) => errors.push(error.message)));
     app.context().setDefaultTimeout(15000);
     main = await app.firstWindow();
@@ -100,9 +105,10 @@ async function capture(page, name) {
     checks.push(
       'The codex shares live follow-up of the selected saved reading and keeps the open disclosure',
     );
-    const opened = app.waitForEvent('window');
-    await main.locator('[data-action="compact"]').first().click();
-    compact = await opened;
+    [compact] = await Promise.all([
+      app.waitForEvent('window'),
+      main.locator('[data-action="compact"]').first().click(),
+    ]);
     await compact.locator('.companion-tabs [data-id="home"]').click();
     await compact.locator('.flow-now .flow-next-action').filter({ hasText: '交付' }).waitFor();
     save(17009, 17008, 100000, [{ id: 10181, count: 1 }]);

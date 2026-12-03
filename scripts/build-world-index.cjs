@@ -3,6 +3,7 @@
 // from quest interaction targets; a scene rearrangement is not a destination.
 const fs = require('node:fs');
 const path = require('node:path');
+const { generatedAt, writeFileAtomic } = require('./lib/build-output.cjs');
 const { projectCompletionRequirements } = require('./quest-completion-data.cjs');
 const base = path.resolve(__dirname, '..');
 const read = (name) =>
@@ -175,7 +176,7 @@ const npcNames = Object.fromEntries(
 const result = {
   schema: 1,
   build: data.build,
-  generatedAt: new Date().toISOString(),
+  generatedAt: generatedAt(),
   source: data.source,
   maps,
   quests,
@@ -183,7 +184,7 @@ const result = {
   npcNames,
 };
 const output = path.join(base, 'src/data/world-index.json');
-fs.writeFileSync(output, JSON.stringify(result));
+writeFileAtomic(output, JSON.stringify(result));
 console.log({
   maps: maps.length,
   quests: quests.length,

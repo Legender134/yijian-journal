@@ -2,21 +2,20 @@
 // Offline development utility: keep memory bounded while reducing UAssetAPI JSON.
 const fs = require('node:fs');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { value } = require('./inspect-tables.cjs');
-async function main() {
-  const name = process.argv[2];
-  if (!/^[A-Za-z]+$/.test(name)) throw Error('Provide a table name');
-  const dir = path.resolve(__dirname, '../.downloads/game-json');
-  const input = fs.createReadStream(path.join(dir, `${name}.json`), { encoding: 'utf8' });
+
+async function writeRows(dir, name, output) {
   let mode = 'seek',
+    expecting = 'first-or-end',
     prefix = '',
     raw = '',
     depth = 0,
     quoted = false,
     escaped = false,
     count = 0;
-  const output = fs.openSync(path.join(dir, `${name}-simple.json`), 'w');
-  fs.writeSync(output, '[');
+  fs.writeFileSync(output, '[');
+  const input = fs.createReadStream(path.join(dir, `${name}.json`), { encoding: 'utf8' });
   for await (let chunk of input) {
     if (mode === 'seek') {
       prefix += chunk;
@@ -33,11 +32,17 @@ async function main() {
     for (let i = 0; i < chunk.length; i++) {
       const c = chunk[i];
       if (!depth) {
-        if (c === ']') {
+        if (' \t\r\n'.includes(c)) continue;
+        if (c === ']' && expecting !== 'object') {
           mode = 'done';
           break;
         }
-        if (c !== '{') continue;
+        if (expecting === 'comma-or-end') {
+          if (c !== ',') throw Error('Expected comma or closing bracket after table row');
+          expecting = 'object';
+          continue;
+        }
+        if (c !== '{') throw Error('Expected a table row object');
         start = i;
         depth = 1;
         continue;
@@ -56,18 +61,46 @@ async function main() {
         start = -1;
         const p = JSON.parse(raw);
         raw = '';
-        fs.writeSync(output, (count++ ? ',\n' : '') + JSON.stringify({ id: p.Name, ...value(p) }));
+        expecting = 'comma-or-end';
+        fs.writeFileSync(output, (count++ ? ',\n' : '') + JSON.stringify({ id: p.Name, ...value(p) }));
       }
     }
     if (start >= 0 && depth) raw += chunk.slice(start);
     if (mode === 'done') break;
   }
   if (mode !== 'done') throw Error('Truncated table');
-  fs.writeSync(output, ']\n');
-  fs.closeSync(output);
-  console.log(`${name}: ${count} records reduced`);
+  fs.writeFileSync(output, ']\n');
+  return count;
 }
-main().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+
+async function reduceTable(name, dir = path.resolve(__dirname, '../.downloads/game-json')) {
+  if (typeof name !== 'string' || !/^[A-Za-z]+$/.test(name)) throw Error('Provide a table name');
+  const target = path.join(dir, `${name}-simple.json`);
+  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
+  const fd = fs.openSync(temporary, 'wx');
+  try {
+    let count;
+    try {
+      count = await writeRows(dir, name, fd);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temporary, target);
+    return count;
+  } catch (error) {
+    fs.rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
+if (require.main === module) {
+  const name = process.argv[2];
+  reduceTable(name)
+    .then((count) => console.log(`${name}: ${count} records reduced`))
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+}
+module.exports = { reduceTable };

@@ -14,12 +14,16 @@ test('offline world projection includes public social variants without gift hobb
     assert(path.basename(temporary).startsWith('yijian-world-projection-'));
     fs.rmSync(temporary, { recursive: true, force: true });
   });
-  fs.mkdirSync(path.join(temporary, 'scripts'));
+  fs.mkdirSync(path.join(temporary, 'scripts/lib'), { recursive: true });
   fs.mkdirSync(path.join(temporary, 'src/data'), { recursive: true });
   fs.mkdirSync(path.join(temporary, '.downloads/game-json'), { recursive: true });
   fs.copyFileSync(
     path.join(__dirname, '../scripts/build-world-index.cjs'),
     path.join(temporary, 'scripts/build-world-index.cjs'),
+  );
+  fs.copyFileSync(
+    path.join(__dirname, '../scripts/lib/build-output.cjs'),
+    path.join(temporary, 'scripts/lib/build-output.cjs'),
   );
   fs.copyFileSync(
     path.join(__dirname, '../scripts/quest-completion-data.cjs'),
@@ -91,8 +95,16 @@ test('offline world projection includes public social variants without gift hobb
       ],
     }),
   ]);
-  execFileSync(process.execPath, [path.join(temporary, 'scripts/build-world-index.cjs')], { stdio: 'pipe' });
-  const result = JSON.parse(fs.readFileSync(path.join(temporary, 'src/data/world-index.json')));
+  const builder = path.join(temporary, 'scripts/build-world-index.cjs');
+  const output = path.join(temporary, 'src/data/world-index.json');
+  execFileSync(process.execPath, [builder], { env: { ...process.env, SOURCE_DATE_EPOCH: '0' } });
+  const bytes = fs.readFileSync(output);
+  execFileSync(process.execPath, [builder, '--generated-at', '1970-01-01T08:00:00+08:00'], {
+    env: { ...process.env, SOURCE_DATE_EPOCH: '1' },
+  });
+  assert.deepEqual(fs.readFileSync(output), bytes);
+  const result = JSON.parse(bytes);
+  assert.equal(result.generatedAt, '1970-01-01T00:00:00.000Z');
   assert.deepEqual(result.quests[0].requirements, []);
   assert.deepEqual(result.quests[0].finishingRequirements, [
     {

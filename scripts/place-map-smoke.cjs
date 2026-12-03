@@ -46,8 +46,10 @@ delete env.ELECTRON_RUN_AS_NODE;
     const snap = async (p, n) => {
       await p.screenshot({ path: path.join(output, n + '.png'), animations: 'disabled' });
     };
-    await win.locator('[data-action="compact"]').first().click();
-    const small = await app.waitForEvent('window');
+    const [small] = await Promise.all([
+      app.waitForEvent('window'),
+      win.locator('[data-action="compact"]').first().click(),
+    ]);
     await small.waitForSelector('.compact-shell');
     small.on('pageerror', (e) => errors.push(e.message));
     await small.locator('.companion-tabs [data-id="database"]').click();

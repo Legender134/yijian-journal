@@ -3,6 +3,7 @@ const { packager } = require('@electron/packager');
 const fs = require('node:fs');
 const path = require('node:path');
 const { audit } = require('./release-audit.cjs');
+const { ignorePackagePath, ROOT_COPIED_DOCS } = require('./lib/release-manifest.cjs');
 const { build } = require('./build-window-helper.cjs');
 const base = path.join(__dirname, '..');
 const version = require('../package.json').version;
@@ -31,17 +32,12 @@ const cachedElectron = path.join(base, '.downloads', `electron-v${electronVersio
       InternalName: 'YijianJournal',
     },
     // Keep the packaging boundary aligned with release-audit, including unknown local caches.
-    ignore: (file) =>
-      file !== '' &&
-      !['/src', '/README.md', '/package.json', '/使用说明.txt', '/LICENSE', '/THIRD_PARTY_NOTICES.md'].includes(
-        file,
-      ) &&
-      !file.startsWith('/src/'),
+    ignore: ignorePackagePath,
     prune: false,
   });
   for (const folder of output) {
     fs.copyFileSync(path.join(folder, 'LICENSE'), path.join(folder, 'LICENSE.electron'));
-    for (const name of ['使用说明.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md'])
+    for (const name of ROOT_COPIED_DOCS)
       fs.copyFileSync(path.join(base, name), path.join(folder, name));
     audit(folder);
   }

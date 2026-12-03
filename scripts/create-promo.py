@@ -125,6 +125,7 @@ def main():
     if not capture.get("complete") or capture["errors"]:
         raise RuntimeError("Use a completed, error-free actual UI recording")
     root = Path(__file__).resolve().parents[1]
+    version = json.loads((root / 'package.json').read_text(encoding='utf-8'))['version']
     narration = json.loads((args.narration / 'narration.json').read_text(encoding='utf-8'))
     if not narration.get('complete') or narration['scriptSha256'] != hashlib.sha256((root / 'docs/promo-script.json').read_bytes()).hexdigest():
         raise RuntimeError('Narration must match the current public script')
@@ -466,7 +467,7 @@ def main():
             decoder.kill()
         if closing.poll() is None:
             closing.kill()
-    movie = args.out / "YijianJournal-1.19.0-introduction.mp4"
+    movie = args.out / f"YijianJournal-{version}-introduction.mp4"
     run([ffmpeg, "-v", "error", "-i", str(silent), "-i", str(mixed), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", "loudnorm=I=-16:TP=-1.5:LRA=9", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+faststart", "-shortest", "-n", str(movie)])
     print(json.dumps(dict(output=str(movie), duration=DURATION, bytes=movie.stat().st_size)))
 

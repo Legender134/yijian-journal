@@ -1,4 +1,5 @@
 'use strict';
+const { closeApp, handoffToMain } = require('./lib/electron-harness.cjs');
 const { resolveContainedPath } = require('./smoke-paths.cjs');
 const { openMainPage, chooseCodexKind } = require('./ui-smoke-actions.cjs');
 const { _electron: electron } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -59,9 +60,7 @@ fs.utimesSync(path.join(fakeSaves, '2.sav'), new Date('2025-01-01'), new Date('2
 new Store(data, catalog).setPath('savePath', fakeSaves);
 const originalSave = fs.readFileSync(path.join(fakeSaves, '1.sav'));
 const errors = [];
-const nativeHandoffs = [];
-let app;
-let appPid;
+const session = { data, app: null, appPid: null, nativeHandoffs: [] };
 let savedWindowLayouts;
 async function launch() {
   const env = { ...process.env, YIJIAN_TEST_DATA: data };
@@ -78,113 +77,11 @@ async function launch() {
     data: app.getPath('userData'),
   }));
   assert.equal(identity.data, path.resolve(data), 'Smoke may only control its isolated application');
-  appPid = identity.pid;
+  session.appPid = identity.pid;
   return instance;
 }
-async function closeApp() {
-  const closing = app;
-  const closingPid = appPid;
-  if (!closing) return;
-  let timer, exitTimer;
-  let closed = false;
-  closing.once('close', () => {
-    closed = true;
-  });
-  try {
-    await Promise.race([
-      closing.close(),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error('Smoke application did not finish graceful shutdown')), 15000);
-      }),
-    ]);
-  } catch (error) {
-    // A failed synthetic run must not wait forever or leave another test instance.
-    try {
-      await Promise.race([
-        closing.evaluate(({ app }, expected) => {
-          if (app.getPath('userData') !== expected)
-            throw Error('Refusing to force-close a foreign application');
-          app.exit(1);
-        }, path.resolve(data)),
-        new Promise((_, reject) => {
-          exitTimer = setTimeout(() => reject(Error('Smoke forced exit timed out')), 2000);
-        }),
-      ]);
-    } catch {}
-    if (!closed && Number.isSafeInteger(closingPid)) {
-      try {
-        process.kill(closingPid, 'SIGKILL');
-      } catch {}
-    }
-    throw error;
-  } finally {
-    clearTimeout(timer);
-    clearTimeout(exitTimer);
-    if (app === closing) {
-      app = null;
-      appPid = null;
-    }
-  }
-}
-async function handoffToMain(trigger) {
-  // Minimize an existing destination on every handoff. The closed-main case
-  // must create its destination through the real click, not test setup.
-  await app.evaluate(({ BrowserWindow }) => {
-    const live = (w) => !w?.isDestroyed?.() && !w?.webContents?.isDestroyed?.();
-    const main = BrowserWindow.getAllWindows().find(
-      (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
-    );
-    const source = BrowserWindow.getAllWindows().find(
-      (w) => live(w) && w.webContents.getURL().includes('compact=1'),
-    );
-    globalThis.smokeHandoffPreparation = main ? 'minimized' : 'closed';
-    if (main) main.minimize();
-    globalThis.smokeNativeHandoff = null;
-    source.once('hide', () => {
-      const destination = BrowserWindow.getAllWindows().find(
-        (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
-      );
-      globalThis.smokeNativeHandoff = {
-        visible: !!destination?.isVisible(),
-        minimized: destination?.isMinimized() ?? null,
-        focused: !!destination?.isFocused(),
-      };
-    });
-  });
-  await trigger.click();
-  const native = await app.evaluate(async ({ BrowserWindow }) => {
-    const live = (w) => !w?.isDestroyed?.() && !w?.webContents?.isDestroyed?.();
-    if (!globalThis.smokeNativeHandoff)
-      await new Promise((resolve, reject) => {
-        const source = BrowserWindow.getAllWindows().find(
-          (w) => live(w) && w.webContents.getURL().includes('compact=1'),
-        );
-        const done = () => {
-          clearTimeout(timer);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          source.removeListener('hide', done);
-          reject(Error('The source did not finish its native handoff'));
-        }, 10000);
-        source.once('hide', done);
-      });
-    const main = BrowserWindow.getAllWindows().find(
-      (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
-    );
-    return {
-      preparation: globalThis.smokeHandoffPreparation,
-      atSourceHide: globalThis.smokeNativeHandoff,
-      destination: { visible: !!main?.isVisible(), minimized: main?.isMinimized() ?? null },
-    };
-  });
-  nativeHandoffs.push(native);
-  assert(native.atSourceHide, 'The source must complete its native handoff');
-  assert(native.atSourceHide.visible && !native.atSourceHide.minimized, JSON.stringify(native));
-  assert(native.destination.visible && !native.destination.minimized, JSON.stringify(native));
-}
 async function captureFailureState() {
-  if (!app || !Number.isSafeInteger(appPid)) return;
+  if (!session.app || !Number.isSafeInteger(session.appPid)) return;
   const probe = async (read) => {
     let timer;
     try {
@@ -202,7 +99,7 @@ async function captureFailureState() {
     [
       'main-process',
       () =>
-        app.evaluate(({ BrowserWindow }) =>
+        session.app.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().map((win) => ({
             id: win.id,
             rendererPid: win.webContents.getOSProcessId(),
@@ -212,7 +109,7 @@ async function captureFailureState() {
           })),
         ),
     ],
-    ...app.windows().map((page) => [
+    ...session.app.windows().map((page) => [
       page.url().includes('compact=1') ? 'companion-renderer' : 'main-renderer',
       () =>
         page.evaluate(() => ({
@@ -239,13 +136,13 @@ async function captureFailureState() {
   );
 }
 async function attach() {
-  const win = await app.firstWindow();
+  const win = await session.app.firstWindow();
   win.on('pageerror', (e) => errors.push(e.message));
   await win.waitForSelector('.layout');
   return win;
 }
 async function captureNative(page, { path: file }) {
-  const native = await app.browserWindow(page);
+  const native = await session.app.browserWindow(page);
   try {
     // Read the actual Electron surface. Chromium page screenshots can stall
     // after native focus changes and crop fractional-zoom windows incorrectly.
@@ -342,7 +239,7 @@ async function refreshProgress(page, returnRoute = 'home') {
   await navigatePage(page, returnRoute);
 }
 async function entityPreview(page, trigger, expected, name, throughRefresh = false) {
-  const native = await app.browserWindow(page);
+  const native = await session.app.browserWindow(page);
   await native.evaluate((win) => {
     win.show();
     win.focus();
@@ -728,7 +625,7 @@ async function companionReferenceSync(page) {
   }
 }
 async function guideAndSearchHandoff(main, compact) {
-  const originalBounds = await app.evaluate(({ BrowserWindow }) => {
+  const originalBounds = await session.app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('compact=1'));
     const small = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('compact=1'));
     const bounds = { main: window.getBounds(), compact: small.getBounds() };
@@ -753,7 +650,7 @@ async function guideAndSearchHandoff(main, compact) {
   });
   assert((await compact.locator('.drawer-body').evaluate((el) => el.scrollTop)) > 0);
   await compact.locator('.drawer [data-action="detail"][data-id="wei-huo"]').click();
-  await handoffToMain(compact.locator('.drawer [data-action="main"]'));
+  await handoffToMain(session, compact.locator('.drawer [data-action="main"]'));
   await main.locator('.drawer h1').getByText('卫霍', { exact: true }).waitFor();
   await main.locator('[data-action="drawer-back"]').click();
   await main.locator('.drawer h1').getByText('卫霍 · 砥砺精进', { exact: true }).waitFor();
@@ -769,7 +666,7 @@ async function guideAndSearchHandoff(main, compact) {
     path: resolveContainedPath(base, results, '01-guide-history-handoff.png'),
   });
   await main.locator('[data-action="close-overlay"]').click();
-  await app.evaluate(({ BrowserWindow }, bounds) => {
+  await session.app.evaluate(({ BrowserWindow }, bounds) => {
     BrowserWindow.getAllWindows()
       .find((w) => !w.webContents.getURL().includes('compact=1'))
       .setBounds(bounds.main);
@@ -800,7 +697,7 @@ async function guideAndSearchHandoff(main, compact) {
   assert.equal(await compact.locator('.search-result[data-action="search-goal"]').count(), 8);
   await compact.locator('[data-action="search-personal-all"]').click();
   assert.equal(await compact.locator('.search-result[data-action="search-goal"]').count(), 9);
-  await handoffToMain(compact.locator('.search-modal [data-action="main"]'));
+  await handoffToMain(session, compact.locator('.search-modal [data-action="main"]'));
   await main.locator('[data-action="search-personal-short"]').waitFor();
   assert.equal(await main.locator('.search-result[data-action="search-goal"]').count(), 9);
   await captureNative(main, {
@@ -880,7 +777,7 @@ async function companionHomeInventorySync(page) {
 }
 (async () => {
   try {
-    app = await launch();
+    session.app = await launch();
     let win = await attach();
     assert.equal(await win.locator('.start-actions').count(), 1);
     assert.equal(await win.locator('.start-panel').count(), 0);
@@ -1075,7 +972,7 @@ async function companionHomeInventorySync(page) {
       'main',
     );
     await privateItemConnections(win, 'main');
-    const choiceWindowReady = app.waitForEvent('window');
+    const choiceWindowReady = session.app.waitForEvent('window');
     await win.locator('[data-action="compact"]').first().click();
     const choiceCompact = await choiceWindowReady;
     await choiceCompact.waitForSelector('.compact-shell');
@@ -1084,7 +981,7 @@ async function companionHomeInventorySync(page) {
     const taskMaterialText = (
       await choiceCompact.locator('[data-flow-task-materials] .flow-material').first().textContent()
     ).replace(/\s+/g, '');
-    await handoffToMain(choiceCompact.locator('[data-action="main"]').first());
+    await handoffToMain(session, choiceCompact.locator('[data-action="main"]').first());
     await win.locator('[data-flow-task-materials]').waitFor();
     assert.equal(
       (await win.locator('[data-flow-task-materials] .flow-material').first().textContent()).replace(
@@ -1099,7 +996,7 @@ async function companionHomeInventorySync(page) {
     });
     await win.locator('[data-action="compact"]').first().click();
     await choiceCompact.locator('.companion-tabs [data-id="home"]').click();
-    await handoffToMain(choiceCompact.locator('[data-action="main"]').first());
+    await handoffToMain(session, choiceCompact.locator('[data-action="main"]').first());
     await win.locator('.flow-panel:not(.flow-summary)').waitFor();
     assert.equal(await win.locator('.nav-btn.active').getAttribute('data-id'), 'checklist');
     await win.locator('[data-action="compact"]').first().click();
@@ -1112,7 +1009,7 @@ async function companionHomeInventorySync(page) {
       el.querySelector('[data-persist-detail^="duel-readiness-"]').open = true;
       el.scrollIntoView({ block: 'start' });
     });
-    await handoffToMain(choiceCompact.locator('[data-action="main"]').first());
+    await handoffToMain(session, choiceCompact.locator('[data-action="main"]').first());
     const targetDuel = win.locator(`[data-duel="${duelId}"]`);
     await targetDuel.waitFor();
     assert.equal(
@@ -1145,14 +1042,14 @@ async function companionHomeInventorySync(page) {
       .first()
       .click();
     await choiceCompact.locator('[aria-label="选择同名资料"]').waitFor();
-    await handoffToMain(choiceCompact.locator('.drawer [data-action="main"]'));
+    await handoffToMain(session, choiceCompact.locator('.drawer [data-action="main"]'));
     await win.locator('[aria-label="选择同名资料"]').waitFor();
     assert.equal(await win.locator('.entity-relation-row').count(), 3);
     await win.locator('[data-action="close-overlay"]').first().click();
     await win.locator('[data-action="compact"]').first().click();
     await choiceCompact.locator('[aria-label="选择同名资料"]').waitFor();
     await choiceCompact.locator('.entity-relation-row [data-action="database-detail"]').first().click();
-    await handoffToMain(choiceCompact.locator('.drawer [data-action="main"]'));
+    await handoffToMain(session, choiceCompact.locator('.drawer [data-action="main"]'));
     await win.locator('[data-action="drawer-back"]').click();
     await win.locator('[aria-label="选择同名资料"]').waitFor();
     assert.equal(await win.locator('.entity-relation-row').count(), 3);
@@ -1184,7 +1081,7 @@ async function companionHomeInventorySync(page) {
       }
     }
     assert.equal(specialGiftCount, 1);
-    await handoffToMain(choiceCompact.locator('.drawer [data-action="main"]'));
+    await handoffToMain(session, choiceCompact.locator('.drawer [data-action="main"]'));
     await win.locator('.person-gifts .history-pagination').getByText('共 70 种 · 第 3 / 3 页').waitFor();
     await captureNative(win, {
       animations: 'disabled',
@@ -1196,7 +1093,7 @@ async function companionHomeInventorySync(page) {
     await guideAndSearchHandoff(win, choiceCompact);
     await choiceCompact.locator('.compact-title [data-action="search"]').click();
     await choiceCompact.locator('#global-search').fill('金疮药');
-    await handoffToMain(choiceCompact.locator('.search-modal [data-action="main"]'));
+    await handoffToMain(session, choiceCompact.locator('.search-modal [data-action="main"]'));
     await win.locator('#global-search').waitFor();
     assert.equal(await win.locator('#global-search').inputValue(), '金疮药');
     await win.locator('[data-action="close-overlay"]').click();
@@ -1212,7 +1109,7 @@ async function companionHomeInventorySync(page) {
     await choiceCompact.locator('.drawer-body').evaluate((el) => {
       el.scrollTop = el.scrollHeight;
     });
-    await handoffToMain(choiceCompact.locator('.drawer [data-action="main"]'));
+    await handoffToMain(session, choiceCompact.locator('.drawer [data-action="main"]'));
     await win.locator('.drawer h1').getByText('金疮药').waitFor();
     assert.equal(
       await win
@@ -1252,7 +1149,7 @@ async function companionHomeInventorySync(page) {
       const stock = choiceCompact.locator('.item-usage-stock > div').first().locator('dd');
       if (sourceReference === '@none') assert.equal(await stock.innerText(), '—');
       else assert.match(await stock.innerText(), /^\d[\d,]*$/);
-      await handoffToMain(choiceCompact.locator('.drawer [data-action="main"]'));
+      await handoffToMain(session, choiceCompact.locator('.drawer [data-action="main"]'));
       await win.locator('.item-usage').waitFor();
       assert.equal(
         await win.locator('.item-usage-stock > div').first().locator('dd').innerText(),
@@ -1405,7 +1302,7 @@ async function companionHomeInventorySync(page) {
       false,
       'the game task description is folded when a decision already gives the next action',
     );
-    const compactNative = await app.browserWindow(choiceCompact);
+    const compactNative = await session.app.browserWindow(choiceCompact);
     const compactBounds = await compactNative.evaluate((win) => win.getBounds());
     for (const width of [360, 460]) {
       await compactNative.evaluate((win, width) => win.setSize(width, 640), width);
@@ -2236,7 +2133,7 @@ async function companionHomeInventorySync(page) {
     await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '04-settings.png') });
     await win.locator('[data-action="compact"]').first().click();
     await win.waitForTimeout(500);
-    const windows = app.windows();
+    const windows = session.app.windows();
     assert.equal(windows.length, 2);
     await windows[1].waitForSelector('.compact-shell');
     await captureNative(windows[1], { animations: 'disabled', path: resolveContainedPath(base, results, '05-compact.png') });
@@ -2276,7 +2173,7 @@ async function companionHomeInventorySync(page) {
     await quick.locator('[data-action="close-overlay"]').click();
     // Renderer presentation under a synthetic passive-mode event; controller focus/input
     // and native identity boundaries are separately tested without any game access.
-    await app.evaluate(({ BrowserWindow }) => {
+    await session.app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('compact=1'));
       w.setMinimumSize(200, 90);
       w.setBounds({ ...w.getBounds(), width: 320, height: 112 });
@@ -2294,7 +2191,7 @@ async function companionHomeInventorySync(page) {
       false,
     );
     await captureNative(quick, { animations: 'disabled', path: resolveContainedPath(base, results, '05-passive-hints.png') });
-    await app.evaluate(({ BrowserWindow }) => {
+    await session.app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('compact=1'));
       w.setMinimumSize(360, 360);
       w.setBounds({ ...w.getBounds(), width: 460, height: 660 });
@@ -2310,7 +2207,7 @@ async function companionHomeInventorySync(page) {
       'hint',
     );
     assert.equal(
-      await app.evaluate(({ BrowserWindow }) =>
+      await session.app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()
           .find((w) => w.webContents.getURL().includes('compact=1'))
           .isVisible(),
@@ -2320,15 +2217,15 @@ async function companionHomeInventorySync(page) {
     // The companion stays useful when the full window was closed first.
     await win.locator('[data-action="compact"]').first().click();
     await win.waitForTimeout(300);
-    const companion = app.windows().find((w) => w !== win);
+    const companion = session.app.windows().find((w) => w !== win);
     await companion.waitForSelector('.compact-shell');
     await win.locator('[data-action="window-close"]').click();
-    await handoffToMain(companion.locator('[data-action="main"]'));
-    win = app.windows().find((w) => w !== companion);
-    if (!win) win = await app.waitForEvent('window');
+    await handoffToMain(session, companion.locator('[data-action="main"]'));
+    win = session.app.windows().find((w) => w !== companion);
+    if (!win) win = await session.app.waitForEvent('window');
     await win.waitForSelector('.layout');
     assert.equal(
-      await app.evaluate(({ BrowserWindow }) =>
+      await session.app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()
           .find((w) => w.webContents.getURL().includes('compact=1'))
           .isVisible(),
@@ -2345,14 +2242,14 @@ async function companionHomeInventorySync(page) {
     await win.locator('[data-action="profile-switch"]').click();
     assert.equal(await win.locator('#note').inputValue(), '测试随手记：下次去青木舫。');
     await win.locator('[data-action="compact"]').first().click();
-    const layoutCompanion = app.windows().find((page) => page !== win);
+    const layoutCompanion = session.app.windows().find((page) => page !== win);
     await layoutCompanion.waitForSelector('.compact-shell');
     await layoutCompanion.evaluate(() =>
       window.journal.mutate({ type: 'settings', value: { companionPosition: 'bottom-left' } }),
     );
     // Exercise native geometry + the manual-gesture event contract without
     // controlling the desktop mouse or opening any actual game window.
-    savedWindowLayouts = await app.evaluate(({ BrowserWindow, screen }) => {
+    savedWindowLayouts = await session.app.evaluate(({ BrowserWindow, screen }) => {
       const area = screen.getPrimaryDisplay().workArea;
       const main = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('compact=1'));
       const companion = BrowserWindow.getAllWindows().find((w) => w !== main);
@@ -2381,15 +2278,15 @@ async function companionHomeInventorySync(page) {
       await layoutCompanion.locator('[data-action="window-layout-reset"]').innerText(),
       '恢复默认位置与大小',
     );
-    await closeApp();
+    await closeApp(session);
     const handoffTimeline = new Timeline(path.join(data, 'game-timeline'));
     handoffTimeline.configure(fakeSaves, false, 10);
     const handoffNode = handoffTimeline.record(originalSave, 'manual');
     handoffTimeline.updateNode(handoffNode.id, { label: '跨窗合成历史节点' });
-    app = await launch();
+    session.app = await launch();
     win = await attach();
     assert.equal(await win.locator('#note').inputValue(), '测试随手记：下次去青木舫。');
-    await app.evaluate(({ BrowserWindow }) => {
+    await session.app.evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('compact=1'));
       if (main.isVisible()) return;
       return new Promise((resolve, reject) => {
@@ -2400,7 +2297,7 @@ async function companionHomeInventorySync(page) {
         });
       });
     });
-    const reopenedMain = await app.evaluate(({ BrowserWindow }) =>
+    const reopenedMain = await session.app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()
         .find((w) => !w.webContents.getURL().includes('compact=1'))
         .getBounds(),
@@ -2410,11 +2307,11 @@ async function companionHomeInventorySync(page) {
         Math.abs(reopenedMain[key] - savedWindowLayouts.main[key]) <= 1,
         'main layout persisted: ' + key,
       );
-    const restoredCompanionReady = app.waitForEvent('window');
+    const restoredCompanionReady = session.app.waitForEvent('window');
     await win.locator('[data-action="compact"]').first().click();
     const restoredCompanion = await restoredCompanionReady;
     await restoredCompanion.waitForSelector('.compact-shell');
-    const reopenedCompanion = await app.evaluate(({ BrowserWindow }) =>
+    const reopenedCompanion = await session.app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()
         .find((w) => w.webContents.getURL().includes('compact=1'))
         .getBounds(),
@@ -2436,7 +2333,7 @@ async function companionHomeInventorySync(page) {
     );
     await restoredCompanion.locator('.timeline-node-editor > summary').click();
     await restoredCompanion.locator('#timeline-note').fill('随行历史备注草稿');
-    await handoffToMain(restoredCompanion.locator('.drawer [data-action="main"]'));
+    await handoffToMain(session, restoredCompanion.locator('.drawer [data-action="main"]'));
     await win.locator('#timeline-note').waitFor();
     assert.equal(await win.locator('#timeline-note').inputValue(), '随行历史备注草稿');
     assert.equal(await win.locator('[data-action="timeline-load"]').getAttribute('data-id'), handoffNode.id);
@@ -2452,7 +2349,7 @@ async function companionHomeInventorySync(page) {
     });
     await restoredCompanion.locator('[data-action="companion-tuck"]').click();
     await restoredCompanion.locator('[data-action="companion-untuck"]').waitFor();
-    const edgeState = await app.evaluate(({ BrowserWindow }) => {
+    const edgeState = await session.app.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('compact=1'));
       return { bounds: w.getBounds(), focusable: w.isFocusable(), resizable: w.isResizable() };
     });
@@ -2463,7 +2360,7 @@ async function companionHomeInventorySync(page) {
     await captureNative(restoredCompanion, { path: resolveContainedPath(base, results, '05-companion-edge.png') });
     await restoredCompanion.locator('[data-action="companion-untuck"]').click();
     await restoredCompanion.locator('.compact-shell').waitFor();
-    const untuckedBounds = await app.evaluate(({ BrowserWindow }) =>
+    const untuckedBounds = await session.app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()
         .find((w) => w.webContents.getURL().includes('compact=1'))
         .getBounds(),
@@ -2495,7 +2392,7 @@ async function companionHomeInventorySync(page) {
         .companionPosition,
       'top-right',
     );
-    const resetCompanion = await app.evaluate(({ BrowserWindow, screen }) => ({
+    const resetCompanion = await session.app.evaluate(({ BrowserWindow, screen }) => ({
       bounds: BrowserWindow.getAllWindows()
         .find((w) => w.webContents.getURL().includes('compact=1'))
         .getBounds(),
@@ -2511,7 +2408,7 @@ async function companionHomeInventorySync(page) {
     await openMainPage(win, 'settings');
     await win.locator('[data-persist-detail="settings-layout"] > summary').click();
     await win.locator('[data-action="window-layout-reset"]').click();
-    const resetMain = await app.evaluate(({ BrowserWindow, screen }) => ({
+    const resetMain = await session.app.evaluate(({ BrowserWindow, screen }) => ({
       bounds: BrowserWindow.getAllWindows()
         .find((w) => !w.webContents.getURL().includes('compact=1'))
         .getBounds(),
@@ -2598,7 +2495,7 @@ async function companionHomeInventorySync(page) {
     assert.equal(await win.locator('#global-search').inputValue(), '司马铃');
     await win.keyboard.press('Escape');
     // Compact-width and minimum-window layout checks.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
+    await session.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 700));
     await captureNative(win, { animations: 'disabled', path: resolveContainedPath(base, results, '06-small-window.png') });
     const overflow = await win.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     assert.equal(overflow, false);
@@ -2608,7 +2505,7 @@ async function companionHomeInventorySync(page) {
     launchDisplay.environment.game = { installed: true, build: launchDisplay.gameIndex.build };
     launchDisplay.environment.timeline.pathIssue =
       '存档目录包含原生组件不支持的路径格式，查询和完整自动备份可继续使用';
-    await app.evaluate(({ ipcMain }, fixture) => {
+    await session.app.evaluate(({ ipcMain }, fixture) => {
       ipcMain.removeHandler('journal:bootstrap');
       ipcMain.handle('journal:bootstrap', () => ({ ok: true, data: fixture }));
     }, launchDisplay);
@@ -2622,7 +2519,7 @@ async function companionHomeInventorySync(page) {
       /不支持的路径格式.*查询和完整自动备份可继续使用/,
     );
     launchDisplay.environment.timeline.pathIssue = '';
-    await app.evaluate(({ ipcMain }, fixture) => {
+    await session.app.evaluate(({ ipcMain }, fixture) => {
       ipcMain.removeHandler('journal:bootstrap');
       ipcMain.handle('journal:bootstrap', () => ({ ok: true, data: fixture }));
     }, launchDisplay);
@@ -2640,7 +2537,7 @@ async function companionHomeInventorySync(page) {
         }),
       )
     ).data;
-    await app.evaluate(({ ipcMain }, fixture) => {
+    await session.app.evaluate(({ ipcMain }, fixture) => {
       ipcMain.removeHandler('journal:bootstrap');
       ipcMain.handle('journal:bootstrap', () => ({ ok: true, data: fixture }));
     }, launchDisplay);
@@ -2673,7 +2570,7 @@ async function companionHomeInventorySync(page) {
     launchDisplay.environment.timeline.busy = false;
     launchDisplay.environment.recovery = null;
     launchDisplay.environment.detected = [];
-    await app.evaluate(({ ipcMain, dialog }, fixture) => {
+    await session.app.evaluate(({ ipcMain, dialog }, fixture) => {
       dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
       ipcMain.removeHandler('journal:bootstrap');
       ipcMain.handle('journal:bootstrap', () => ({ ok: true, data: fixture }));
@@ -2688,7 +2585,7 @@ async function companionHomeInventorySync(page) {
     assert.deepEqual(fs.readFileSync(path.join(data, 'journal.json')), storedBeforeCancel);
     const candidate = path.join(data, '76561190000000000', 'SaveGames');
     launchDisplay.environment.detected = [candidate];
-    await app.evaluate(({ ipcMain }, fixture) => {
+    await session.app.evaluate(({ ipcMain }, fixture) => {
       ipcMain.removeHandler('journal:bootstrap');
       ipcMain.handle('journal:bootstrap', () => ({ ok: true, data: fixture }));
       ipcMain.removeHandler('journal:use-detected-saves');
@@ -2704,10 +2601,10 @@ async function companionHomeInventorySync(page) {
       'reconnect-detected',
     );
     await win.locator('.start-panel .btn.primary').click();
-    assert.equal(await app.evaluate(() => globalThis.syntheticReconnectSelection), candidate);
+    assert.equal(await session.app.evaluate(() => globalThis.syntheticReconnectSelection), candidate);
     launchDisplay.environment.timeline.pending = true;
     launchDisplay.environment.health.protection = { warning: true, reason: '模拟中断记录' };
-    await app.evaluate(({ ipcMain }, fixture) => {
+    await session.app.evaluate(({ ipcMain }, fixture) => {
       ipcMain.removeHandler('journal:bootstrap');
       ipcMain.handle('journal:bootstrap', () => ({ ok: true, data: fixture }));
     }, launchDisplay);
@@ -2756,8 +2653,8 @@ async function companionHomeInventorySync(page) {
     } catch {}
     throw error;
   } finally {
-    await closeApp();
-    fs.writeFileSync(path.join(data, 'window-handoffs.json'), JSON.stringify(nativeHandoffs, null, 2));
+    await closeApp(session);
+    fs.writeFileSync(path.join(data, 'window-handoffs.json'), JSON.stringify(session.nativeHandoffs, null, 2));
   }
 })().catch((e) => {
   console.error(e);

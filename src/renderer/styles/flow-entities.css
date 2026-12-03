@@ -1,0 +1,755 @@
+.flow-panel {
+  margin-bottom: 14px;
+  padding: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.flow-home-title {
+  margin: 0 0 16px;
+  font-size: 24px;
+  font-weight: 600;
+}
+.flow-panel h2 {
+  font-size: 18px;
+  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.flow-panel h3 {
+  font-size: 16px;
+  margin: 0;
+}
+.flow-panel h4 {
+  font-size: 14px;
+  margin: 10px 0 6px;
+}
+.flow-panel p {
+  margin: 6px 0;
+}
+.flow-panel > section,
+.flow-heading {
+  margin-bottom: 14px;
+}
+.flow-rule,
+.flow-task {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  margin: 10px 0;
+}
+.flow-risk {
+  padding-left: 12px;
+  border-left: 3px solid var(--orange);
+}
+.flow-warning-message {
+  color: #754322;
+  font-weight: 600;
+}
+.flow-next-action {
+  color: var(--ink);
+  font-size: 14px;
+}
+.flow-step + .flow-step {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.flow-step .flow-people,
+.flow-places {
+  margin: 7px 0;
+}
+.flow-panel details > summary,
+.flow-personal > summary,
+.flow-legacy > summary {
+  cursor: pointer;
+  color: var(--green);
+  padding: 8px 0;
+  font-size: 14px;
+}
+.flow-panel ul,
+.flow-panel ol {
+  padding-left: 22px;
+}
+.flow-panel li + li {
+  margin-top: 6px;
+}
+.flow-conditions li,
+.flow-progress-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.flow-progress-list .pill {
+  flex-shrink: 0;
+}
+.flow-conditions li {
+  flex-wrap: wrap;
+}
+.flow-conditions li > .related-items {
+  flex-basis: 100%;
+}
+.flow-panel .row {
+  flex-wrap: wrap;
+}
+.flow-panel .row h3 {
+  flex: 1 1 180px;
+}
+.flow-materials,
+.flow-shared-materials,
+.flow-unindexed {
+  background: var(--paper);
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin-top: 12px;
+}
+.flow-material + .flow-material {
+  border-top: 1px solid var(--line);
+  margin-top: 7px;
+  padding-top: 7px;
+}
+.flow-material .row > span {
+  font-size: 13px;
+}
+.flow-choices dt {
+  font-weight: 600;
+  margin-top: 10px;
+}
+.flow-choices dd {
+  margin: 3px 0 10px 14px;
+}
+.flow-decision {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--green-soft);
+  border-left: 3px solid var(--green);
+  border-radius: 5px;
+}
+.flow-decision h4 {
+  margin-top: 0;
+}
+.flow-current-decisions .flow-decision {
+  margin-top: 0;
+}
+.live-choice-dock {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 48%;
+  overflow: auto;
+  padding: 10px 34px 0;
+}
+.live-choice-dock .flow-decision {
+  margin-top: 0;
+}
+.companion .live-choice-dock {
+  padding: 8px 12px 0;
+}
+.flow-recommendation {
+  margin: 8px 0;
+  padding: 0;
+}
+.flow-decision .flow-recommendation {
+  padding: 0;
+}
+.flow-recommended-action {
+  color: var(--ink);
+}
+.flow-reason-brief {
+  display: block;
+  margin: 5px 0 0;
+  font-weight: 400;
+}
+[data-flow-secondary-decision] {
+  display: block;
+  padding-left: 14px;
+  margin-top: 4px;
+}
+.flow-compact-risks > summary {
+  font-weight: 600;
+}
+.flow-affected {
+  padding: 0;
+  margin: 8px 0;
+}
+.flow-affected h4 {
+  margin-top: 0;
+  color: var(--orange);
+}
+.flow-affected .text-btn {
+  font-weight: 600;
+}
+.duel-page > h2 {
+  margin: 0 0 10px;
+}
+.duel-card {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.duel-card h3,
+.duel-card h3 .text-btn {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.duel-card p {
+  margin: 8px 0;
+}
+.duel-place {
+  color: var(--muted);
+  font-size: 13px;
+}
+.duel-rewards .text-btn {
+  display: inline-flex;
+}
+.duel-rewards small {
+  color: var(--muted);
+}
+.duel-action {
+  color: var(--green);
+}
+.duel-readiness {
+  border-left: 3px solid var(--green);
+  padding-left: 10px;
+  margin: 10px 0;
+}
+.duel-readiness-preview {
+  display: inline-block;
+  font-size: 12px;
+  margin-top: 6px;
+  color: var(--green);
+}
+.duel-readiness ul {
+  padding-left: 18px;
+}
+.duel-readiness li {
+  margin: 12px 0;
+}
+.duel-page summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: var(--green);
+}
+.duel-sources {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+.flow-guide,
+.flow-main-index {
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+  margin-top: 12px;
+}
+.flow-index-chapter li {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.flow-coverage {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.flow-legacy {
+  margin-top: 20px;
+}
+.flow-summary .flow-main-index {
+  display: none;
+}
+@media (min-width: 1000px) {
+  .flow-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(260px, 1fr);
+    gap: 0 24px;
+    align-items: start;
+  }
+  .flow-summary > .flow-current-decisions,
+  .flow-summary > .flow-risks,
+  .flow-summary > .flow-state-notice,
+  .flow-summary > .flow-more {
+    grid-column: 1 / -1;
+  }
+  .flow-summary > .flow-active {
+    grid-column: 1;
+    grid-row: span 3;
+  }
+  .flow-summary > .flow-advice,
+  .flow-summary > .flow-opportunities {
+    grid-column: 2;
+  }
+}
+.game-picture {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  border: 1px solid #d8dfd0;
+  border-radius: 7px;
+  background: #f2f2e9;
+  vertical-align: middle;
+  overflow: hidden;
+}
+.quality-text {
+  display: inline;
+  color: var(--quality-color);
+  background: #18201c;
+  border-radius: 4px;
+  padding: 2px 5px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  text-shadow: 0 1px 1px #0008;
+}
+.quality-label {
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.timeline-card {
+  border-color: #aabca4;
+}
+.start-panel h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.start-panel .spacer {
+  min-width: 220px;
+}
+.start-panel p {
+  margin-top: 8px;
+  line-height: 1.8;
+}
+.start-panel details {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.start-panel summary {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.timeline-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.timeline-status {
+  color: var(--green);
+  margin: 12px 0;
+  font-size: 13px;
+}
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 14px 0;
+}
+.timeline-controls label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+}
+.timeline-controls select {
+  width: 105px;
+}
+.timeline-latest {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.timeline-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.timeline-node {
+  padding: 14px;
+  border-radius: 9px;
+  background: #f0f3e9;
+  border: 1px solid #d4dfcb;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 158px;
+}
+.timeline-node h3 {
+  font-size: 15px;
+}
+.timeline-node .timeline-location {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+.timeline-node time {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.timeline-node .btn {
+  margin-top: auto;
+  justify-content: center;
+  width: 100%;
+}
+.timeline-node.unavailable {
+  background: #f8f8f0;
+  border-color: var(--line);
+  color: var(--muted);
+}
+.timeline-node.unavailable p {
+  font-size: 12px;
+  margin: 15px 0 0;
+}
+.timeline-component,
+.timeline-protected {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+.timeline-component summary,
+.timeline-protected summary {
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--green);
+  margin-bottom: 12px;
+}
+.timeline-interrupted {
+  margin: 12px 0;
+}
+@media (max-width: 1100px) {
+  .timeline-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+[data-quality='白'] {
+  --quality-color: #ffffff;
+}
+[data-quality='绿'] {
+  --quality-color: #85e46a;
+}
+[data-quality='蓝'] {
+  --quality-color: #6da6d8;
+}
+[data-quality='金'] {
+  --quality-color: #ffed00;
+}
+[data-quality='暗金'] {
+  --quality-color: #dc9a00;
+}
+[data-quality='红'] {
+  --quality-color: #ef5a5a;
+}
+.game-picture[data-quality] {
+  border-color: var(--quality-color, #d8dfd0);
+}
+.game-picture[data-quality='绿'] {
+  background: #eaf0e4;
+}
+.game-picture[data-quality='蓝'] {
+  background: #e6ecf2;
+}
+.game-picture[data-quality='金'],
+.game-picture[data-quality='暗金'] {
+  background: #f3eddf;
+}
+.game-picture[data-quality='红'] {
+  background: #f3e8e4;
+}
+.game-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 2px;
+}
+.game-picture-person img {
+  padding: 0;
+}
+.game-picture .image-fallback {
+  display: none;
+  color: #78906d;
+}
+.game-picture.image-unavailable img {
+  display: none;
+}
+.game-picture.image-unavailable .image-fallback {
+  display: grid;
+  place-items: center;
+}
+.game-picture-card {
+  width: 68px;
+  height: 68px;
+  border-radius: 10px;
+}
+.game-picture-card svg {
+  width: 30px;
+  height: 30px;
+}
+.game-picture-detail {
+  width: 88px;
+  height: 88px;
+  border-radius: 12px;
+}
+.game-picture-detail svg {
+  width: 38px;
+  height: 38px;
+}
+.game-picture-search {
+  width: 40px;
+  height: 40px;
+}
+.pictured-link,
+.pictured-label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  text-align: left;
+  max-width: 100%;
+  vertical-align: middle;
+}
+.pictured-link > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pictured-link.text-btn {
+  line-height: 1.6;
+}
+.entity-link-label {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.entity-link:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.entity-inline.text-btn,
+.flow-task h3 > .entity-link,
+.flow-now h3 > .entity-link,
+.duel-card summary .entity-link {
+  display: inline;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+  line-height: inherit;
+  text-align: inherit;
+}
+.entity-inline .game-picture,
+.flow-task h3 .game-picture,
+.flow-now h3 .game-picture,
+.duel-card summary .game-picture {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  margin-right: 4px;
+  vertical-align: -4px;
+  border-radius: 4px;
+}
+.game-picture-tiny {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+.entity-inline .game-picture img,
+.game-picture-tiny img {
+  padding: 0;
+}
+.entity-inline .game-picture svg {
+  width: 15px;
+  height: 15px;
+}
+.start-actions {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 0;
+}
+.home-optional > summary {
+  color: var(--green);
+  cursor: pointer;
+}
+.home-optional[open] > summary {
+  margin-bottom: 16px;
+}
+.world-quest-card h3,
+.database-card h3 {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.entity-preview {
+  position: fixed;
+  z-index: 1000;
+  width: min(326px, calc(100vw - 20px));
+  max-height: calc(100vh - 20px);
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid #b4c3ad;
+  border-radius: 9px;
+  background: var(--paper, #f8f6ed);
+  color: var(--ink, #253d35);
+  box-shadow: 0 8px 26px #173c2926;
+  font-size: 13px;
+  line-height: 1.65;
+  animation: entity-preview-in 120ms ease-out;
+}
+.entity-preview[hidden] {
+  display: none;
+}
+.entity-preview-heading {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+}
+.entity-preview-heading > div {
+  min-width: 0;
+}
+.entity-preview-heading strong {
+  display: block;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.entity-preview-heading small {
+  color: var(--muted);
+}
+.entity-preview p {
+  margin: 9px 0 0;
+  overflow-wrap: anywhere;
+}
+.entity-preview .entity-preview-description {
+  font-size: 12px;
+}
+.entity-preview .entity-preview-note {
+  color: var(--muted);
+  font-size: 11px;
+  border-top: 1px solid #d8dfd0;
+  padding-top: 8px;
+}
+.entity-relation-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line, #e5e6dc);
+}
+.entity-relation-row:last-child {
+  border-bottom: none;
+}
+.entity-relation-row p {
+  margin: 6px 0;
+}
+.entity-relation-row summary,
+.entity-more > summary {
+  font-size: 12px;
+  color: var(--green);
+  padding: 5px 0;
+}
+.entity-relations > details {
+  margin-top: 14px;
+}
+.entity-related-advice {
+  margin-top: 12px;
+}
+@keyframes entity-preview-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .entity-preview {
+    animation: none;
+  }
+}
+.related-items .pictured-link {
+  min-height: 44px;
+}
+.related-items .pictured-link .game-picture {
+  width: 27px;
+  height: 27px;
+}
+.game-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 10px 0 14px;
+}
+.game-detail-title > div {
+  min-width: 0;
+}
+.game-detail-title h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.game-detail-title p {
+  margin-top: 7px;
+}
+.search-result .result-icon:has(.game-picture) {
+  background: transparent;
+}
+.backup-auto-status {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  font-size: 12px;
+}
+.backup-auto-status .row > strong {
+  flex: 1;
+}
+.backup-auto-status p {
+  font-size: 11px;
+  margin-top: 7px;
+  color: var(--muted);
+}
+.home-save-choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -8px 0 20px;
+}
+.home-optional {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 16px 0;
+}
+.home-optional summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.home-optional p {
+  margin: 12px 0;
+}
+.compact-goal details {
+  padding: 8px 0 0 34px;
+  font-size: 12px;
+}
+.compact-goal details summary,
+.compact-note summary {
+  cursor: pointer;
+  color: var(--green);
+}
+.compact-goal details p,
+.compact-note p {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.compact-note {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 20px;
+  font-size: 12px;
+}
+.help-copy {
+  margin-top: 22px;
+  line-height: 1.9;
+  overflow-wrap: anywhere;
+}

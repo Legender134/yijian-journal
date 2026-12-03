@@ -54,7 +54,9 @@ function waitFor(emitter, event, predicate, ms = 5000) {
   });
 }
 (async () => {
-  const helper = build();
+  const helper = process.env.YIJIAN_EXECUTABLE
+    ? path.join(path.dirname(process.env.YIJIAN_EXECUTABLE), 'resources', 'YijianWindow.exe')
+    : build();
   const fixture = spawn(executable, [], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let exact, spoof, second;
   try {

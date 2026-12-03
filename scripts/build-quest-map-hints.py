@@ -1,13 +1,62 @@
+import argparse
 import collections
 import hashlib
 import json
+import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 base = Path(__file__).resolve().parent.parent
-research = base / '.test-data/source-correctness-20261025'
-source = research / 'map-quest-original-nodes-20261107-local/original-groups.jsonl'
-rows_file = research / 'quest-structured-index-20261107-independent/quest-rows.jsonl'
-world = json.loads((base / 'src/data/world-index.json').read_text(encoding='utf-8'))
+world_file = base / 'src/data/world-index.json'
+
+
+def input_paths():
+    parser = argparse.ArgumentParser(description='Build quest map hints from verified research JSONL files.')
+    parser.add_argument('--research-dir', type=Path, default=os.environ.get('YIJIAN_QUEST_HINTS_RESEARCH_DIR'),
+                        help='Research root (also YIJIAN_QUEST_HINTS_RESEARCH_DIR)')
+    parser.add_argument('--source', type=Path, help='Original map action groups JSONL')
+    parser.add_argument('--rows', type=Path, help='Structured quest rows JSONL')
+    parser.add_argument('--candidates', type=Path, help='Streaming-parent candidates JSONL')
+    parser.add_argument('--output', type=Path, default=base / 'src/data/quest-map-hints.json')
+    args = parser.parse_args()
+    if args.research_dir is None and (args.source is None or args.rows is None):
+        parser.error('provide --source and --rows, or set --research-dir / YIJIAN_QUEST_HINTS_RESEARCH_DIR')
+    source_rel = Path('map-quest-original-nodes-20261107-local/original-groups.jsonl')
+    source = args.source or args.research_dir / source_rel
+    rows = args.rows or args.research_dir / 'quest-structured-index-20261107-independent/quest-rows.jsonl'
+    root = args.research_dir or (source.parent.parent if source.parent.name == source_rel.parent.name else source.parent)
+    candidates = args.candidates or root / 'quest-map-streaming-candidates-20261107-local.jsonl'
+    output = args.output.resolve()
+    output_exists = args.output.exists()
+    for flag, file in [('--source', source), ('--rows', rows), ('--candidates', candidates),
+                       ('world-index.json', world_file)]:
+        if not file.is_file():
+            parser.error(f'{flag} input file does not exist: {file}')
+        if output == file.resolve() or (output_exists and os.path.samefile(args.output, file)):
+            parser.error(f'--output overlaps {flag} input: {file}')
+    if not args.output.parent.is_dir():
+        parser.error(f'--output directory does not exist: {args.output.parent}')
+    return source, rows, candidates, args.output
+
+
+def write_output(file, data):
+    temporary = None
+    try:
+        with NamedTemporaryFile(mode='w', encoding='utf-8', newline='\n', dir=file.parent,
+                                prefix=file.name + '.tmp-', delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(data, stream, ensure_ascii=False, separators=(',', ':'))
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, file)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+source, rows_file, candidate_file, output = input_paths()
+world = json.loads(world_file.read_text(encoding='utf-8'))
 maps = collections.Counter(row['key'] for row in world['maps'])
 published = {row['gameId']: row for row in world['quests']}
 # These action fields were individually read from the cached map assets and
@@ -84,7 +133,6 @@ for line in source.open(encoding='utf-8'):
         stats['unmapped_map'] += 1
 
 candidates = []
-candidate_file = research / 'quest-map-streaming-candidates-20261107-local.jsonl'
 for line in candidate_file.open(encoding='utf-8'):
     candidate = json.loads(line)
     stats['streaming_input'] += 1
@@ -101,5 +149,5 @@ for line in candidate_file.open(encoding='utf-8'):
     stats['streaming_published'] += 1
 
 out = {'schema': 1, 'build': world['build'], 'events': events, 'streamingParentCandidates': candidates}
-(base / 'src/data/quest-map-hints.json').write_text(json.dumps(out, ensure_ascii=False, separators=(',', ':')) + '\n', encoding='utf-8')
+write_output(output, out)
 print(json.dumps(dict(stats), ensure_ascii=False))

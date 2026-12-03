@@ -3,13 +3,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { audit } = require('./release-audit.cjs');
+const { audit, readDistributionManifest, assertDistributionFiles } = require('./release-audit.cjs');
 const { verifyManifest } = require('../src/core/app-updates.cjs');
 const channel = require('../src/data/update-channel.json');
 const base = path.resolve(__dirname, '..');
 
-function verifyReleaseZip({ zip, folder }) {
+function verifyReleaseZip({ zip, folder }, audited) {
   if (process.platform !== 'win32') throw Error('Release ZIP verification requires Windows PowerShell');
+  const manifest = readDistributionManifest(folder, !!audited);
   const result = spawnSync(
     'powershell.exe',
     [
@@ -17,6 +18,7 @@ function verifyReleaseZip({ zip, folder }) {
       '-NonInteractive',
       '-Command',
       String.raw`$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.IO.Compression
 function Stream-Hash($stream) {
   $algorithm = [Security.Cryptography.SHA256]::Create()
@@ -79,7 +81,16 @@ try {
     if ($fileCount -ne $files.Count -or !$foundDirectories.SetEquals($directories)) { throw 'ZIP entry set differs from audited output' }
   } finally { $archive.Dispose() }
   $zipStream.Position = 0
-  @{ size = $zipStream.Length; sha256 = (Stream-Hash $zipStream); fileCount = $fileCount } | ConvertTo-Json -Compress
+  $result = @{ size = $zipStream.Length; sha256 = (Stream-Hash $zipStream); fileCount = $fileCount }
+  if ($env:YIJIAN_UPDATE_INVENTORY -eq '1') {
+    $inventory = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($entry in $files.GetEnumerator()) {
+      $relative = $entry.Key.Substring($folder.Name.Length + 1)
+      if ($relative -cne 'release-manifest.json') { $inventory.Add($relative, $entry.Value.sha256) }
+    }
+    $result.distributionFiles = $inventory
+  }
+  $result | ConvertTo-Json -Compress
 } finally { $zipStream.Dispose() }`,
     ],
     {
@@ -87,6 +98,7 @@ try {
         ...process.env,
         YIJIAN_UPDATE_ZIP: path.resolve(zip),
         YIJIAN_UPDATE_FOLDER: path.resolve(folder),
+        YIJIAN_UPDATE_INVENTORY: manifest ? '1' : '0',
       },
       encoding: 'utf8',
       windowsHide: true,
@@ -95,7 +107,10 @@ try {
   );
   if (result.error || result.status !== 0)
     throw Error(result.error?.message || result.stderr || 'Release ZIP verification failed');
-  return JSON.parse(result.stdout);
+  const { distributionFiles, ...verified } = JSON.parse(result.stdout);
+  if (manifest) assertDistributionFiles(manifest.distributionFiles, distributionFiles);
+  if (audited) assertDistributionFiles(audited.distributionFiles, distributionFiles);
+  return verified;
 }
 
 function signedFeed({ version, zip, notes, keyFile, verifiedArchive, config = channel }) {
@@ -217,14 +232,33 @@ function main(args) {
   const version = require('../package.json').version;
   const directory = path.join(base, 'dist', `v${version}`);
   const folder = path.join(directory, '逸剑手札-win32-x64');
-  const release = audit(folder, { writeManifest: false });
+  const release = audit(folder, { writeManifest: false, requireDistribution: true });
   const report = JSON.parse(
     fs.readFileSync(path.join(base, 'test-results', `packaged-regression-${version}.json`)),
   );
+  assertFreshRegression(report, release);
+  const zip = path.join(directory, `YijianJournal-${version}-windows-x64.zip`);
+  const verifiedArchive = verifyReleaseZip({ zip, folder }, release);
+  const envelope = signedFeed({
+    version,
+    zip,
+    notes: JSON.parse(fs.readFileSync(options['--notes-file'])),
+    keyFile: options['--key-file'],
+    verifiedArchive,
+  });
+  const manifest = path.join(directory, 'latest.json');
+  fs.writeFileSync(manifest, JSON.stringify(envelope) + '\n');
+  console.log(publishRelease({
+    host: options['--host'], sshConfig: options['--ssh-config'], zip, manifest,
+  }).trim());
+}
+
+function assertFreshRegression(report, release) {
   const jobs = require('./regression-jobs.cjs');
   if (
-    report.version !== version ||
-    report.archiveSha256 !== release.archiveSha256 ||
+    report.version !== release.version ||
+    !report.archiveSha256 || report.archiveSha256 !== release.archiveSha256 ||
+    !report.helperSha256 || report.helperSha256 !== release.helperSha256 ||
     !report.passed ||
     report.jobs.length !== jobs.length ||
     jobs.some(
@@ -235,47 +269,44 @@ function main(args) {
     )
   )
     throw Error('A complete fresh regression of this exact package is required');
-  const zip = path.join(directory, `YijianJournal-${version}-windows-x64.zip`);
-  const verifiedArchive = verifyReleaseZip({ zip, folder });
-  const envelope = signedFeed({
-    version,
-    zip,
-    notes: JSON.parse(fs.readFileSync(options['--notes-file'])),
-    keyFile: options['--key-file'],
-    verifiedArchive,
+}
+
+function runCommand(command, args, input) {
+  const result = spawnSync(command, args, {
+    input,
+    encoding: 'utf8',
+    windowsHide: true,
+    maxBuffer: 1024 * 1024,
   });
-  const manifest = path.join(directory, 'latest.json');
-  fs.writeFileSync(manifest, JSON.stringify(envelope) + '\n');
+  if (result.error || result.status !== 0)
+    throw Error(result.error?.message || result.stderr || `${command} failed`);
+  return result.stdout;
+}
+
+function publishRelease({ host, sshConfig, zip, manifest }, run = runCommand) {
   const uploadId = crypto.randomUUID();
   const incoming = `/srv/yijian-journal/.incoming-${uploadId}`;
-  const ssh = ['-F', path.resolve(options['--ssh-config']), options['--host']];
-  function run(command, args, input) {
-    const result = spawnSync(command, args, {
-      input,
-      encoding: 'utf8',
-      windowsHide: true,
-      maxBuffer: 1024 * 1024,
-    });
-    if (result.error || result.status !== 0)
-      throw Error(result.error?.message || result.stderr || `${command} failed`);
-    return result.stdout;
-  }
+  const ssh = ['-F', path.resolve(sshConfig), host];
   // Claim the project upload under the publication lock before sending bytes.
   // Interrupted or concurrent uploads must be resolved, never silently ignored
   // or removed merely because their names or timestamps resemble old staging.
   run('ssh', [...ssh, 'python3 -'], prepareUploadScript(uploadId));
   try {
-    run('scp', ['-F', ssh[1], zip, `${options['--host']}:${incoming}/package.zip`]);
-    run('scp', ['-F', ssh[1], manifest, `${options['--host']}:${incoming}/latest.json`]);
-    const result = run('ssh', [...ssh, 'python3 -'], activateScript(uploadId));
-    console.log(result.trim());
+    run('scp', ['-F', ssh[1], zip, `${host}:${incoming}/package.zip`]);
+    run('scp', ['-F', ssh[1], manifest, `${host}:${incoming}/latest.json`]);
+    return run('ssh', [...ssh, 'python3 -'], activateScript(uploadId));
   } catch (error) {
     // Remove only files from this upload, never an active or another publisher's release.
-    run(
-      'ssh',
-      [...ssh, 'python3 -'],
-      `import pathlib\np=pathlib.Path('${incoming}')\nassert p.resolve()==p and p.parent==pathlib.Path('/srv/yijian-journal')\nfor name in ['package.zip','latest.json']:\n f=p/name\n if f.is_file() and not f.is_symlink(): f.unlink()\nif p.exists(): p.rmdir()\n`,
-    );
+    try {
+      run(
+        'ssh',
+        [...ssh, 'python3 -'],
+        `import pathlib\np=pathlib.Path('${incoming}')\nassert p.resolve()==p and p.parent==pathlib.Path('/srv/yijian-journal')\nfor name in ['package.zip','latest.json']:\n f=p/name\n if f.is_file() and not f.is_symlink(): f.unlink()\nif p.exists(): p.rmdir()\n`,
+      );
+    } catch (cleanupError) {
+      if (error instanceof Error && Object.isExtensible(error)) error.cleanupError = cleanupError;
+      else console.error('Upload cleanup failed:', cleanupError);
+    }
     throw error;
   }
 }
@@ -284,7 +315,8 @@ if (require.main === module) {
     main(process.argv.slice(2));
   } catch (error) {
     console.error(error.message);
+    if (error.cleanupError) console.error('Upload cleanup failed:', error.cleanupError.message);
     process.exitCode = 1;
   }
 }
-module.exports = { verifyReleaseZip, signedFeed, prepareUploadScript, activateScript };
+module.exports = { verifyReleaseZip, assertFreshRegression, signedFeed, prepareUploadScript, activateScript, publishRelease };
