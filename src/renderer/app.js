@@ -629,7 +629,13 @@ function planningTotals(ref) {
   return totals;
 }
 const latestReference = () => readableSaves()[0]?.name || '';
-const defaultFollow = () => profile().referenceMode !== 'none' && !profile().saveSlot;
+const profileReferenceMode = (p = profile()) =>
+  p.referenceMode === 'none'
+    ? 'none'
+    : p.referenceMode === 'slot' || (!p.referenceMode && p.saveSlot)
+      ? 'slot'
+      : 'latest';
+const defaultFollow = () => profileReferenceMode() === 'latest';
 let timelineView = { query: '', kind: 'all', page: 0 };
 let shortcutDrafts = {};
 let noteTimer,
@@ -1402,8 +1408,10 @@ function updateHealth(h) {
   for (const el of document.querySelectorAll('[data-save-health]')) el.innerHTML = healthAlert(h);
 }
 const readableSaves = () => environment.saves.files.filter((f) => f.metadata);
-const defaultReference = () =>
-  profile().referenceMode === 'none' ? '' : profile().saveSlot || latestReference();
+const defaultReference = () => {
+  const mode = profileReferenceMode();
+  return mode === 'none' ? '' : mode === 'slot' ? profile().saveSlot || '' : latestReference();
+};
 function resetPlanningViews() {
   detailRequest++;
   for (const view of [currentDrawer, ...drawerHistory]) {
@@ -4311,7 +4319,8 @@ function profilesModal() {
   );
 }
 function saveSlotModal(sourceFiles = environment.saves.files) {
-  const current = profile().referenceMode === 'none' ? '@none' : profile().saveSlot || '@latest';
+  const mode = profileReferenceMode();
+  const current = mode === 'none' ? '@none' : mode === 'slot' ? profile().saveSlot || '@latest' : '@latest';
   const files = sourceFiles.filter((f) => f.metadata);
   modal(
     '游戏进度',

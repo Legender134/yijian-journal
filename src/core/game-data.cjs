@@ -124,7 +124,7 @@ function enrich(metadata) {
   if (metadata.combat?.npcStates) result.npcProgress = projectNpcProgress(result);
   return result;
 }
-function encyclopedia() {
+function buildEncyclopedia() {
   return {
     build: data.build,
     source: data.source,
@@ -189,6 +189,19 @@ function encyclopedia() {
       objectives: taskObjectives,
     },
   };
+}
+function freezeData(value) {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) freezeData(child);
+  }
+  return value;
+}
+let cachedEncyclopedia;
+function encyclopedia() {
+  // Own the snapshot so freezing it does not freeze other consumers' imported game tables.
+  cachedEncyclopedia ??= freezeData(structuredClone(buildEncyclopedia()));
+  return { ...cachedEncyclopedia, world: { ...cachedEncyclopedia.world } };
 }
 function recipePlan(id, quantity, inventory = null) {
   const e = entries.get(id);

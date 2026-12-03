@@ -13,6 +13,15 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     flow?.stateNotice
       ? `<p class="notice info flow-state-notice" role="status">${text(flow.stateNotice)}</p>`
       : '';
+  const shortHash = (value) => {
+    let hash = 2166136261;
+    const str = String(value ?? '');
+    for (let i = 0; i < str.length; i++) {
+      hash ^= str.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0).toString(36);
+  };
   function persist(html, scope) {
     let index = 0;
     return html.replace(
@@ -66,10 +75,10 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
       ? button(action, name, value.id)
       : richText(name, prefix === 'place' ? { places: [value] } : undefined);
   }
-  function sources(rows) {
+  function sources(rows, key) {
     const items = list(rows);
     return items.length
-      ? `<details class="flow-sources"><summary>资料来源</summary>${items
+      ? `<details class="flow-sources" data-persist-detail="${text(key)}"><summary>资料来源</summary>${items
           .map(
             (source) =>
               `<p>${typeof source.id === 'string' && source.id ? button('source', source.title || '查看来源', source.id) : text(source.title || '来源待核对')}${source.date || source.version ? `<span class="small muted"> · ${[source.date, source.version].filter(Boolean).map(text).join(' · ')}</span>` : ''}</p>`,
@@ -77,8 +86,10 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
           .join('')}</details>`
       : '';
   }
-  function choiceMaterials(row) {
-    return materials(row.recommendation?.materials, [], row.recommendation?.materialLabel || '推荐路线备料');
+  function choiceMaterials(row, scope) {
+    return materials(
+      row.recommendation?.materials, [], row.recommendation?.materialLabel || '推荐路线备料', scope,
+    );
   }
   function collectionStops(row) {
     const stops = list(row.collectionStops);
@@ -86,10 +97,10 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
       ? `<ol class="flow-guide-steps flow-collection-stops" data-flow-collection-stops>${stops.map((stop) => `<li data-gather-id="${text(stop.gatherId)}"><strong>${prose(stop.label, stop.targets)}</strong>${stop.effect ? `<p>${prose(stop.effect, stop.targets)}</p>` : ''}</li>`).join('')}</ol>`
       : '';
   }
-  function recommendation(row, { actionShown = false, materialsShown = false } = {}) {
+  function recommendation(row, { actionShown = false, materialsShown = false, scope } = {}) {
     const value = row.recommendation;
     if (!value?.action || !value.reason) return '';
-    return `<div class="flow-recommendation">${actionShown ? '' : `<p class="flow-recommended-action"><strong>推荐做法：</strong>${prose(value.action, value.targets)}</p>`}<p><strong>为什么：</strong>${prose(value.reason, value.targets)}</p>${value.goal ? `<p class="small muted">适合：${text(value.goal)}</p>` : ''}${value.tradeoff && value.tradeoff !== value.caution ? `<p class="small"><strong>取舍：</strong>${prose(value.tradeoff, value.targets)}</p>` : ''}${materialsShown ? '' : choiceMaterials(row)}</div>`;
+    return `<div class="flow-recommendation">${actionShown ? '' : `<p class="flow-recommended-action"><strong>推荐做法：</strong>${prose(value.action, value.targets)}</p>`}<p><strong>为什么：</strong>${prose(value.reason, value.targets)}</p>${value.goal ? `<p class="small muted">适合：${text(value.goal)}</p>` : ''}${value.tradeoff && value.tradeoff !== value.caution ? `<p class="small"><strong>取舍：</strong>${prose(value.tradeoff, value.targets)}</p>` : ''}${materialsShown ? '' : choiceMaterials(row, scope)}</div>`;
   }
   function reasonBrief(row, tag = 'p') {
     const value = row.recommendation;
@@ -121,6 +132,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     previewShown = false,
     { actionShown = previewShown, previewText } = {},
   ) {
+    const ruleKey = `flow-rule-${scope}-${row.id || row.questId}`;
     const stage = row.kind === 'stage';
     const choices = list(row.choices);
     const steps = list(row.steps);
@@ -149,14 +161,14 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
         ? `<div class="flow-pickup">${location || person ? `<p>${location}${location && person ? ' · ' : ''}${person}</p>` : ''}${pickup.action ? `<p>${prose(pickup.action)}</p>` : ''}${pickup.executionPlace ? `<p class="small">前往 ${prose(pickup.executionPlace)}</p>` : ''}</div>`
         : '';
     const affected = list(row.affectedTasks);
-    const routeBody = `${recommendation(row, { actionShown: actionShown && !warning && (row.recommendation?.hint || row.recommendation?.action) === row.recommendation?.action })}${delivery(row)}${collectionStops(row)}${steps.length ? `<ol class="flow-guide-steps">${steps.map((step) => `<li>${prose(step)}</li>`).join('')}</ol>` : ''}${choices.length ? `<div class="flow-choices"><h4>选择与影响</h4><dl>${choices.map((choice) => `<dt>${prose(choice.label)}</dt><dd>${prose(choice.effect || '影响未知', choice.targets)}</dd>`).join('')}</dl></div>` : ''}`;
+    const routeBody = `${recommendation(row, { scope: ruleKey, actionShown: actionShown && !warning && (row.recommendation?.hint || row.recommendation?.action) === row.recommendation?.action })}${delivery(row)}${collectionStops(row)}${steps.length ? `<ol class="flow-guide-steps">${steps.map((step) => `<li>${prose(step)}</li>`).join('')}</ol>` : ''}${choices.length ? `<div class="flow-choices"><h4>选择与影响</h4><dl>${choices.map((choice) => `<dt>${prose(choice.label)}</dt><dd>${prose(choice.effect || '影响未知', choice.targets)}</dd>`).join('')}</dl></div>` : ''}`;
     const routeDetails =
       closedWindow && routeBody
-        ? `<details class="flow-previous-route"><summary>此前做法与分支</summary>${routeBody}</details>`
+        ? `<details class="flow-previous-route" data-persist-detail="${text(ruleKey)}-previous-route"><summary>此前做法与分支</summary>${routeBody}</details>`
         : routeBody;
-    const body = `${fullWarning}${pickupBody}${!closedWindow && !previewShown && (row.deadlineLabel || row.triggerName) ? `<p>截止：${prose(row.deadlineLabel || row.triggerName)}</p>` : ''}${affected.length ? advancement(row) : ''}${conditions(conditionRows)}${routeDetails}${affected.some((task) => questId(task.questId) === questId(row.questId || row.id)) ? '' : questButton(row.questId || row.id)}${row.uncertainty ? `<details><summary>资料说明</summary><p class="small">${text(row.uncertainty)}</p></details>` : ''}${sources(row.sources)}`;
+    const body = `${fullWarning}${pickupBody}${!closedWindow && !previewShown && (row.deadlineLabel || row.triggerName) ? `<p>截止：${prose(row.deadlineLabel || row.triggerName)}</p>` : ''}${affected.length ? advancement(row) : ''}${conditions(conditionRows)}${routeDetails}${affected.some((task) => questId(task.questId) === questId(row.questId || row.id)) ? '' : questButton(row.questId || row.id)}${row.uncertainty ? `<details data-persist-detail="${text(ruleKey)}-uncertainty"><summary>资料说明</summary><p class="small">${text(row.uncertainty)}</p></details>` : ''}${sources(row.sources, ruleKey + '-sources')}`;
     return persist(
-      `<article class="flow-rule${warning ? ' flow-risk' : ''}" data-flow-rule="${text(row.id || '')}"${warning ? ` data-flow-warning="${text(row.id || row.questId || '')}"` : ''}>${previewShown ? `<div class="flow-rule-details">${body}</div>` : `${warning ? '' : `<div class="row between"><h3>${prose(row.name || row.title || '任务线索')}</h3>${stateLabel ? pill(stateLabel, row.state === 'done' ? 'green' : row.state === 'failed' ? 'orange' : '') : ''}</div>`}${message ? `<p class="flow-warning-message">${prose(message)}</p>` : ''}${warning && !row.deadlineReached ? reasonBrief(row) : ''}<details class="flow-rule-details"><summary>做法与影响</summary>${body}</details>`}</article>`,
+      `<article class="flow-rule${warning ? ' flow-risk' : ''}" data-flow-rule="${text(row.id || '')}"${warning ? ` data-flow-warning="${text(row.id || row.questId || '')}"` : ''}>${previewShown ? `<div class="flow-rule-details">${body}</div>` : `${warning ? '' : `<div class="row between"><h3>${prose(row.name || row.title || '任务线索')}</h3>${stateLabel ? pill(stateLabel, row.state === 'done' ? 'green' : row.state === 'failed' ? 'orange' : '') : ''}</div>`}${message ? `<p class="flow-warning-message">${prose(message)}</p>` : ''}${warning && !row.deadlineReached ? reasonBrief(row) : ''}<details class="flow-rule-details" data-persist-detail="${text(ruleKey)}-details"><summary>做法与影响</summary>${body}</details>`}</article>`,
       'rule-' + scope + '-' + row.id,
     );
   }
@@ -232,6 +244,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
   ) {
     return list(rows)
       .map((material) => {
+        const materialKey = `flow-material-${scope}-${material.id}`;
         const required =
           Number.isFinite(material.required) && material.required >= 0 ? material.required : null;
         const owned = Number.isFinite(material.owned) && material.owned >= 0 ? material.owned : null;
@@ -261,9 +274,24 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
               : first
                 ? routeHeading(first)
                 : '暂无获取地点';
+        const routeKeyCounts = new Map();
         const evidence = (route) => {
           const efficiency = route.efficiency || '';
-          return `${efficiency && !/^(?:效率待核对|暂无效率数据)[。.]*$/.test(efficiency) ? `<p class="small">${prose(efficiency)}</p>` : ''}${sources(route.sources)}`;
+          const fingerprint = shortHash(
+            JSON.stringify([
+              route.id || '',
+              route.kind || '',
+              route.placeId || '',
+              route.personId || '',
+              route.label || '',
+              route.detail || '',
+              efficiency,
+            ]),
+          );
+          const occurrence = routeKeyCounts.get(fingerprint) || 0;
+          routeKeyCounts.set(fingerprint, occurrence + 1);
+          const routeKey = occurrence ? `${fingerprint}-${occurrence}` : fingerprint;
+          return `${efficiency && !/^(?:效率待核对|暂无效率数据)[。.]*$/.test(efficiency) ? `<p class="small">${prose(efficiency)}</p>` : ''}${sources(route.sources, `${materialKey}-route-${routeKey}-sources`)}`;
         };
         const routeRow = (route, isFirst = false) => {
           const heading = routeHeading(route);
@@ -275,7 +303,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
           .map((route) => routeRow(route))
           .join(
             '',
-          )}${alternatives.length ? `<details class="flow-material-alternatives"><summary>其他获取路线 · ${alternatives.length}</summary>${alternatives.map((route) => routeRow(route)).join('')}</details>` : ''}`;
+          )}${alternatives.length ? `<details class="flow-material-alternatives" data-persist-detail="${text(materialKey)}-alternatives"><summary>其他获取路线 · ${alternatives.length}</summary>${alternatives.map((route) => routeRow(route)).join('')}</details>` : ''}`;
         if (bodyOnly)
           return body
             ? persist(
@@ -284,7 +312,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
               )
             : '';
         return persist(
-          `<div class="flow-material"><div class="row between">${button('database-detail', material.name, material.id)}<span class="flow-stock">${stock.map(text).join(' · ')}</span></div>${details && body ? `<details class="flow-material-details"><summary>${brief || '获取方式'}</summary>${body}</details>` : brief ? `<p class="flow-source-brief">${brief}</p>` : ''}</div>`,
+          `<div class="flow-material"><div class="row between">${button('database-detail', material.name, material.id)}<span class="flow-stock">${stock.map(text).join(' · ')}</span></div>${details && body ? `<details class="flow-material-details" data-persist-detail="${text(materialKey)}-details"><summary>${brief || '获取方式'}</summary>${body}</details>` : brief ? `<p class="flow-source-brief">${brief}</p>` : ''}</div>`,
           `material-${scope}-${material.id}`,
         );
       })
@@ -394,7 +422,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
         'task-materials',
       );
     return persist(
-      `<section class="flow-task-materials" data-flow-task-materials><h2>当前任务备料</h2>${flow?.available ? (compact && list(flow.sharedMaterials).length ? `<details data-persist-detail="task-shared-materials"><summary>共用材料 · 按合计量预留</summary>${sharedMaterialSummary(flow.sharedMaterials)}</details>` : sharedMaterialSummary(flow.sharedMaterials)) : ''}${body}${recommended.map((row) => `<article data-flow-rule="${text(row.id)}"><h3>${questButton(row.questId, row.name) || text(row.name)}</h3>${compact ? `<p class="small">${text(row.recommendation.materialLabel)}</p>${compactMaterials(row.recommendation.materials, [], { scope: row.id })}` : choiceMaterials(row)}</article>`).join('')}</section>`,
+      `<section class="flow-task-materials" data-flow-task-materials><h2>当前任务备料</h2>${flow?.available ? (compact && list(flow.sharedMaterials).length ? `<details data-persist-detail="task-shared-materials"><summary>共用材料 · 按合计量预留</summary>${sharedMaterialSummary(flow.sharedMaterials)}</details>` : sharedMaterialSummary(flow.sharedMaterials)) : ''}${body}${recommended.map((row) => `<article data-flow-rule="${text(row.id)}"><h3>${questButton(row.questId, row.name) || text(row.name)}</h3>${compact ? `<p class="small">${text(row.recommendation.materialLabel)}</p>${compactMaterials(row.recommendation.materials, [], { scope: row.id })}` : choiceMaterials(row, `task-materials-${row.id}`)}</article>`).join('')}</section>`,
       'task-materials',
     );
   }
@@ -437,7 +465,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     const conditionSource = choices.some((choice) => list(choice.requirements).length)
       ? questButton(published?.id || hidden?.relatedQuestId, '查看选项出现条件')
       : '';
-    return `<section class="flow-step-choices" data-flow-native-choice="${text(id)}">${consequences}<details class="flow-choice-details" data-persist-detail="flow-native-choice-${text(id)}"><summary>选项变化${label ? ` · ${text(row.name)}` : ''}</summary><dl class="flow-choices">${rows}</dl>${conditionSource ? `<p>${conditionSource}</p>` : ''}<details><summary>资料来源</summary><p>游戏任务表 · 原始步骤 ${text(id)}</p></details></details></section>`;
+    return `<section class="flow-step-choices" data-flow-native-choice="${text(id)}">${consequences}<details class="flow-choice-details" data-persist-detail="flow-native-choice-${text(id)}"><summary>选项变化${label ? ` · ${text(row.name)}` : ''}</summary><dl class="flow-choices">${rows}</dl>${conditionSource ? `<p>${conditionSource}</p>` : ''}<details data-persist-detail="flow-native-choice-${text(id)}-sources"><summary>资料来源</summary><p>游戏任务表 · 原始步骤 ${text(id)}</p></details></details></section>`;
   }
   function taskChoiceEntries(task, flow) {
     const data = currentIndex();
@@ -492,15 +520,17 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     return list(flow.unindexedActive).filter((row) => !shown.has(row.id) && !covered.has(row.id));
   }
   function step(row, rootId, { summaryInLead = false, sharedMaterials = [] } = {}) {
+    const stepKey = `flow-step-${rootId}-${row.id}`;
     const upcoming = list(row.upcoming);
     const completing = list(row.completionRequirements);
     return persist(
-      `<div class="flow-step">${(summaryInLead && !row.targets?.materialState) || row.id === rootId || row.name === row.nextAction ? '' : `<h4>${questButton(row.detailId || row.id, row.name || '当前步骤') || prose(row.name || '当前步骤')}</h4>`}${summaryInLead ? '' : `<p class="flow-next-action"><span class="small muted">当前行动 </span>${stepAction(row) || prose('请打开任务资料，核对当前要求。')}</p>`}${row.description && row.description !== row.nextAction ? `<details><summary>任务说明 · 可能涉及剧情</summary><p class="preserve-text">${prose(row.description)}</p></details>` : ''}${summaryInLead ? '' : stepPeople(row) + stepPlaces(row)}${conditions(row.requirements)}${completing.length ? `<h4>完成条件</h4>${conditions(completing)}` : ''}${summaryInLead ? '' : materials(row.materials, sharedMaterials)}${upcoming.length ? `<details class="flow-upcoming"><summary>后续相关步骤与分支 · 涉及剧情</summary><ul>${upcoming.map((next) => `<li>${questButton(next.detailId || next.id, next.name) || text(next.name)}${next.reason ? `<p class="small muted">${text(next.reason)}</p>` : ''}</li>`).join('')}</ul></details>` : ''}</div>`,
+      `<div class="flow-step">${(summaryInLead && !row.targets?.materialState) || row.id === rootId || row.name === row.nextAction ? '' : `<h4>${questButton(row.detailId || row.id, row.name || '当前步骤') || prose(row.name || '当前步骤')}</h4>`}${summaryInLead ? '' : `<p class="flow-next-action"><span class="small muted">当前行动 </span>${stepAction(row) || prose('请打开任务资料，核对当前要求。')}</p>`}${row.description && row.description !== row.nextAction ? `<details data-persist-detail="${text(stepKey)}-description"><summary>任务说明 · 可能涉及剧情</summary><p class="preserve-text">${prose(row.description)}</p></details>` : ''}${summaryInLead ? '' : stepPeople(row) + stepPlaces(row)}${conditions(row.requirements)}${completing.length ? `<h4>完成条件</h4>${conditions(completing)}` : ''}${summaryInLead ? '' : materials(row.materials, sharedMaterials, '这一步需要的材料', stepKey)}${upcoming.length ? `<details class="flow-upcoming" data-persist-detail="${text(stepKey)}-upcoming"><summary>后续相关步骤与分支 · 涉及剧情</summary><ul>${upcoming.map((next) => `<li>${questButton(next.detailId || next.id, next.name) || text(next.name)}${next.reason ? `<p class="small muted">${text(next.reason)}</p>` : ''}</li>`).join('')}</ul></details>` : ''}</div>`,
       'step-' + row.id,
     );
   }
   function decision(row, { compact = false, cautionShown = false } = {}) {
     const value = row.recommendation;
+    const choiceKey = `flow-choice-${row.id ?? ''}${row.live ? `-${row.liveSequence ?? ''}` : ''}`;
     const isCollection = list(row.collectionStops).length > 0;
     const action = value?.summary || value?.hint || value?.compact?.action || value?.action || row.warning;
     const caution = value?.caution || row.compactWarning;
@@ -508,10 +538,10 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     const acquisition = materialRows(value?.materials, [], {
       bodyOnly: true,
       sources: value?.materialSources,
-      scope: 'choice-' + row.id,
+      scope: choiceKey,
     });
     return persist(
-      `<aside class="flow-decision" data-flow-decision="${text(row.id)}"><p class="flow-recommended-action">${prose(action, value?.targets)}</p>${!cautionShown && caution && caution !== action ? `<p class="flow-caution">${prose(caution, value?.targets)}</p>` : ''}${reasonBrief(row)}${list(value?.materials).length && value.materialLabel ? `<p class="small flow-choice-material-label">${text(materialLabel[0])}</p>` : ''}${compactMaterials(value?.materials, [], { details: false, sources: value?.materialSources, scope: row.id })}<details class="flow-choice-details" data-persist-detail="flow-choice-${text(row.id)}${row.live ? `-${text(row.liveSequence)}` : ''}"><summary>${text(row.detailLabel || '为什么这样选 · 各选项影响')}</summary>${isCollection ? collectionStops(row) + '<details class="flow-collection-route"><summary>路线与资料</summary>' : ''}<h3>${questButton(row.questId, row.name) || prose(row.name)}</h3>${recommendation(row, { actionShown: action === value?.action, materialsShown: true })}${materialLabel.length > 1 ? `<p class="small">${text(materialLabel.slice(1).join('；'))}</p>` : ''}${acquisition ? `<section data-flow-choice-acquisition><h4>材料获取详情</h4>${acquisition}</section>` : ''}${row.pickup?.place || row.pickup?.person ? `<p class="flow-choice-location">${target(row.pickup.place, 'world-place', 'place')}${row.pickup.person ? ` · ${target(row.pickup.person, 'database-detail', 'npc')}` : ''}</p>` : ''}<p>${prose(row.warning)}</p>${conditions(row.conditions)}<dl class="flow-choices">${list(
+      `<aside class="flow-decision" data-flow-decision="${text(row.id)}"><p class="flow-recommended-action">${prose(action, value?.targets)}</p>${!cautionShown && caution && caution !== action ? `<p class="flow-caution">${prose(caution, value?.targets)}</p>` : ''}${reasonBrief(row)}${list(value?.materials).length && value.materialLabel ? `<p class="small flow-choice-material-label">${text(materialLabel[0])}</p>` : ''}${compactMaterials(value?.materials, [], { details: false, sources: value?.materialSources, scope: row.id })}<details class="flow-choice-details" data-persist-detail="${text(choiceKey)}"><summary>${text(row.detailLabel || '为什么这样选 · 各选项影响')}</summary>${isCollection ? collectionStops(row) + `<details class="flow-collection-route" data-persist-detail="${text(choiceKey)}-collection-route"><summary>路线与资料</summary>` : ''}<h3>${questButton(row.questId, row.name) || prose(row.name)}</h3>${recommendation(row, { actionShown: action === value?.action, materialsShown: true })}${materialLabel.length > 1 ? `<p class="small">${text(materialLabel.slice(1).join('；'))}</p>` : ''}${acquisition ? `<section data-flow-choice-acquisition><h4>材料获取详情</h4>${acquisition}</section>` : ''}${row.pickup?.place || row.pickup?.person ? `<p class="flow-choice-location">${target(row.pickup.place, 'world-place', 'place')}${row.pickup.person ? ` · ${target(row.pickup.person, 'database-detail', 'npc')}` : ''}</p>` : ''}<p>${prose(row.warning)}</p>${conditions(row.conditions)}<dl class="flow-choices">${list(
         row.choices,
       )
         .map(
@@ -520,7 +550,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
         )
         .join(
           '',
-        )}</dl>${row.uncertainty ? `<details><summary>资料说明</summary><p class="small save-note">${text(row.uncertainty)}</p></details>` : ''}${sources(row.sources)}${isCollection ? '</details>' : ''}</details></aside>`,
+        )}</dl>${row.uncertainty ? `<details data-persist-detail="${text(choiceKey)}-uncertainty"><summary>资料说明</summary><p class="small save-note">${text(row.uncertainty)}</p></details>` : ''}${sources(row.sources, choiceKey + '-sources')}${isCollection ? '</details>' : ''}</details></aside>`,
       (compact ? 'compact-choice-' : 'decision-') + row.id,
     );
   }
@@ -536,7 +566,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
       .map((row) => `${row.status} ${row.count}`)
       .join(' · ');
     return persist(
-      `<article class="flow-task"${summaryInLead ? '' : ` data-flow-quest="${text(task.id || '')}"`}>${summaryInLead ? '' : `<div class="row between"><h3>${questButton(task.id, task.name) || text(task.name)}</h3>${pill(task.kind === 'Primary' ? '主线' : '支线', task.kind === 'Primary' ? 'green' : '')}</div>`}${choicesInLead ? '' : taskChoiceChanges(task, flow)}${steps.length ? steps.map((row, index) => step(row, task.id, { summaryInLead: summaryInLead && index === 0, sharedMaterials })).join('') : '<p class="small muted">这份存档只有任务记录，尚无可展示的当前步骤；请核对任务资料。</p>'}${progress.length ? `<details class="flow-task-progress"><summary>已记录的步骤 · ${text(counts)}</summary><ul class="flow-progress-list">${progress.map((row) => `<li>${questButton(row.detailId || row.id, row.name)}${pill(row.status, row.status === '已完成' ? 'green' : row.status === '已失败' ? 'orange' : '')}</li>`).join('')}</ul></details>` : ''}</article>`,
+      `<article class="flow-task"${summaryInLead ? '' : ` data-flow-quest="${text(task.id || '')}"`}>${summaryInLead ? '' : `<div class="row between"><h3>${questButton(task.id, task.name) || text(task.name)}</h3>${pill(task.kind === 'Primary' ? '主线' : '支线', task.kind === 'Primary' ? 'green' : '')}</div>`}${choicesInLead ? '' : taskChoiceChanges(task, flow)}${steps.length ? steps.map((row, index) => step(row, task.id, { summaryInLead: summaryInLead && index === 0, sharedMaterials })).join('') : '<p class="small muted">这份存档只有任务记录，尚无可展示的当前步骤；请核对任务资料。</p>'}${progress.length ? `<details class="flow-task-progress" data-persist-detail="flow-task-${text(task.id)}-progress"><summary>已记录的步骤 · ${text(counts)}</summary><ul class="flow-progress-list">${progress.map((row) => `<li>${questButton(row.detailId || row.id, row.name)}${pill(row.status, row.status === '已完成' ? 'green' : row.status === '已失败' ? 'orange' : '')}</li>`).join('')}</ul></details>` : ''}</article>`,
       'task-' + task.id,
     );
   }
@@ -545,15 +575,15 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     const changes = list(flow.changes);
     if (!current && !changes.length) return '';
     const milestone = current?.nextMilestone;
-    return `<section class="flow-chapter"><h2>主线进度</h2>${current ? `<p>${current.name && current.name !== current.mainName ? `<span class="small muted">${text(current.name)} · </span>` : ''}${questButton(current.questId, current.mainName || current.name || '当前主线') || prose(current.mainName || current.name)}</p>${milestone ? `<p><span class="small muted">下一主线关键节点 </span>${questButton(milestone.questId, milestone.title) || text(milestone.title)}</p>${milestone.questId ? `<details data-persist-detail="main-milestone-source"><summary>节点资料</summary>${milestone.note ? `<p class="small save-note">${text(milestone.note)}</p>` : ''}${sources(milestone.sources)}</details>` : `<p class="small save-note">${text(milestone.note)}</p>`}` : ''}` : ''}${changes.length || current?.next ? `<details data-persist-detail="flow-chapter-changes"><summary>阶段变化${changes.length ? ` · ${changes.length}` : ''}</summary>${current?.next ? `<p><span class="small muted">推进前 </span>${questButton(current.next.questId, current.next.title) || text(current.next.title)}</p>` : ''}${changes.length ? `<ul class="flow-changes">${changes.map((change) => `<li><strong>${prose(change.title || '任务变化')}</strong>${change.triggerName ? `<p><span class="small muted">推进关联 </span>${prose(change.triggerName)}</p>` : ''}${change.consequence ? `<p>${prose(change.consequence)}</p>` : ''}${advancement(change)}</li>`).join('')}</ul>` : ''}</details>` : ''}</section>`;
+    return `<section class="flow-chapter"><h2>主线进度</h2>${current ? `<p>${current.name && current.name !== current.mainName ? `<span class="small muted">${text(current.name)} · </span>` : ''}${questButton(current.questId, current.mainName || current.name || '当前主线') || prose(current.mainName || current.name)}</p>${milestone ? `<p><span class="small muted">下一主线关键节点 </span>${questButton(milestone.questId, milestone.title) || text(milestone.title)}</p>${milestone.questId ? `<details data-persist-detail="main-milestone-source"><summary>节点资料</summary>${milestone.note ? `<p class="small save-note">${text(milestone.note)}</p>` : ''}${sources(milestone.sources, `flow-milestone-${milestone.questId}-sources`)}</details>` : `<p class="small save-note">${text(milestone.note)}</p>`}` : ''}` : ''}${changes.length || current?.next ? `<details data-persist-detail="flow-chapter-changes"><summary>阶段变化${changes.length ? ` · ${changes.length}` : ''}</summary>${current?.next ? `<p><span class="small muted">推进前 </span>${questButton(current.next.questId, current.next.title) || text(current.next.title)}</p>` : ''}${changes.length ? `<ul class="flow-changes">${changes.map((change) => `<li><strong>${prose(change.title || '任务变化')}</strong>${change.triggerName ? `<p><span class="small muted">推进关联 </span>${prose(change.triggerName)}</p>` : ''}${change.consequence ? `<p>${prose(change.consequence)}</p>` : ''}${advancement(change)}</li>`).join('')}</ul>` : ''}</details>` : ''}</section>`;
   }
   function offlineIndex(flow) {
     const guide = list(flow.guide);
     const chapters = list(flow.chapters);
     return persist(
-      `${guide.length ? `<details class="flow-guide"><summary>全部关键攻略条目 · ${guide.length} 项</summary>${guide.map((entry) => rule(entry, false, 'offline')).join('')}</details>` : ''}${
+      `${guide.length ? `<details class="flow-guide" data-persist-detail="flow-offline-guide"><summary>全部关键攻略条目 · ${guide.length} 项</summary>${guide.map((entry) => rule(entry, false, 'offline')).join('')}</details>` : ''}${
         chapters.length
-          ? `<details class="flow-main-index"${flow.available ? '' : ' open'}><summary>离线主线索引</summary>${chapters
+          ? `<details class="flow-main-index" data-persist-detail="flow-offline-main-index"${flow.available ? '' : ' open'}><summary>离线主线索引</summary>${chapters
               .map(
                 (item) =>
                   `<section class="flow-index-chapter"><h3>${text(item.name)}</h3><ul>${list(item.roots)
@@ -574,7 +604,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
       ? row.recommendation?.hint || row.warning
       : row.recommendation?.hint || row.recommendation?.action || row.pickup?.action || row.warning;
     return persist(
-      `<article class="flow-suggestion" data-flow-suggestion="${text(row.id)}">${lead ? `<p>${prose(lead)}</p>` : ''}<details><summary>做法与理由</summary>${rule(row, false, 'advice', true, { actionShown: !!lead && lead === row.recommendation?.action, previewText: lead || '' })}</details></article>`,
+      `<article class="flow-suggestion" data-flow-suggestion="${text(row.id)}">${lead ? `<p>${prose(lead)}</p>` : ''}<details data-persist-detail="flow-advice-${text(row.id)}-reasons"><summary>做法与理由</summary>${rule(row, false, 'advice', true, { actionShown: !!lead && lead === row.recommendation?.action, previewText: lead || '' })}</details></article>`,
       `compact-advice-${row.id}`,
     );
   };
@@ -718,7 +748,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     return persist(
       `<section class="flow-panel${compact ? ' flow-compact' : ''}${summary ? ' flow-summary' : ''}${warnings.length ? ' flow-has-risks' : ''}" data-flow>${stateNotice(flow)}${decisions.length ? `<section class="flow-current-decisions" aria-label="当前关键选择">${decisions.map(decision).join('')}</section>` : ''}${warnings.length ? `<section class="flow-risks"><h2>${icon('pin')} ${warnings.every((row) => row.deadlineReached) ? '流程提醒' : '推进前确认'}</h2>${riskContent}</section>` : ''}<section class="flow-active"><h2>进行中${active.length ? ` · ${active.length} 项` : ''}</h2>${sharedMaterialSummary(
         shared,
-      )}${unindexed.length ? `<aside class="flow-unindexed" data-flow-unindexed><details><summary>另有 ${unindexed.length} 条进行中记录待识别</summary><p class="small save-note">这些记录尚未收录在任务资料中，可能是隐藏剧情或版本新增任务。请核对游戏任务栏中额外进行中的任务；这里暂不能判断名称与下一步。</p></details></aside>` : ''}${activeBody || `<p class="small muted">${flow.available ? '暂无进行中步骤，可在下方查找任务。' : '连接游戏进度后显示当前行动。'}</p>`}</section>${
+      )}${unindexed.length ? `<aside class="flow-unindexed" data-flow-unindexed><details data-persist-detail="main-unindexed"><summary>另有 ${unindexed.length} 条进行中记录待识别</summary><p class="small save-note">这些记录尚未收录在任务资料中，可能是隐藏剧情或版本新增任务。请核对游戏任务栏中额外进行中的任务；这里暂不能判断名称与下一步。</p></details></aside>` : ''}${activeBody || `<p class="small muted">${flow.available ? '暂无进行中步骤，可在下方查找任务。' : '连接游戏进度后显示当前行动。'}</p>`}</section>${
         separateAdvice.length
           ? `<section class="flow-advice"><h2>推荐做法</h2>${compactAdvice(separateAdvice[0])}${
               separateAdvice.length > 1

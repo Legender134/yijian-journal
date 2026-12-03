@@ -310,7 +310,8 @@ export function createEntityReferences({ index, esc, picture, icon, qualityText 
       const recordOrder = new Map((context.reference?.metadata?.quests || []).map((q, i) => [q.id, i]));
       activeSteps.sort(
         (a, b) =>
-          Number(b.kind === 'Primary') - Number(a.kind === 'Primary') ||
+          Number(b.questKind === 'Primary' || b.kind === 'Primary') -
+            Number(a.questKind === 'Primary' || a.kind === 'Primary') ||
           (recordOrder.get(a.gameId) ?? Infinity) - (recordOrder.get(b.gameId) ?? Infinity),
       );
       const active =

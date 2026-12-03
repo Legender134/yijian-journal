@@ -882,7 +882,7 @@ test('complete shipped flow retains the final offline index disclosure through w
           .slice(match.index + match[0].length)
           .match(/^<summary>([\s\S]*?)<\/summary>/)?.[1]
           .replace(/<[^>]+>/g, '') || '',
-      open: match[1].includes('flow-offline-1') || match[1].includes('compact-offline'),
+      open: match[1].includes('flow-offline-main-index') || match[1].includes('compact-offline'),
     }));
     assert(
       details.length > 200 && details.length < 512,
@@ -899,7 +899,7 @@ test('complete shipped flow retains the final offline index disclosure through w
         },
       });
       assert.deepEqual(wire[field].details, details);
-      assert.equal(wire[field].details.find((row) => row.key === 'flow-offline-1').open, true);
+      assert.equal(wire[field].details.find((row) => row.key === 'flow-offline-main-index').open, true);
       assert.equal(wire[field].anchor.label, '离线主线索引');
     }
   }

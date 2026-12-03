@@ -1,6 +1,7 @@
 'use strict';
 const { validateCraftList } = require('./core/material-plan.cjs');
 const { goalProgress } = require('./core/goal-progress.cjs');
+const { resolveReferenceMode, selectReferenceFile } = require('./core/reference-resolver.cjs');
 const { allocationSummary } = require('./core/resource-allocations.cjs');
 const {
   resourceBudget,
@@ -586,13 +587,10 @@ function readCompanion() {
     profile = state.profiles.find((p) => p.id === state.activeProfileId);
   let reference = null,
     error = '';
-  if (profile.referenceMode !== 'none' && state.settings.savePath) {
+  if (resolveReferenceMode(profile) !== 'none' && state.settings.savePath) {
     const scan = saves.scan(state.settings.savePath);
-    const selected = profile.saveSlot
-      ? scan.files.find((f) => f.name === profile.saveSlot && f.metadata)
-      : scan.files.find((f) => f.metadata);
-    error =
-      scan.error || (selected ? '' : profile.saveSlot ? '固定参照不存在或暂时无法解析' : '尚无有效游戏存档');
+    const { file: selected, missingReason } = selectReferenceFile(profile, scan);
+    error = scan.error || missingReason;
     if (selected) {
       if (Date.now() - Date.parse(selected.modifiedAt) < 1000 || bridge.busy)
         error = '存档正在更新，稍后核对';
@@ -697,15 +695,9 @@ function overview() {
   refreshGameEnvironment();
   const state = store.get(),
     configured = state.settings.savePath,
-    profile = state.profiles.find((p) => p.id === state.activeProfileId),
-    preferred = profile.saveSlot || '';
+    profile = state.profiles.find((p) => p.id === state.activeProfileId);
   const scan = saves.scan(configured),
-    latest =
-      profile.referenceMode === 'none'
-        ? null
-        : preferred
-          ? scan.files.find((f) => f.name === preferred && f.metadata)
-          : scan.files.find((f) => f.metadata);
+    { file: latest, preferredSlot } = selectReferenceFile(profile, scan);
   let recent = null,
     goalReference = null,
     goalError = scan.error || '';
@@ -751,8 +743,8 @@ function overview() {
     allocations,
     journey,
     flow: flowSnapshot(profile, goalReference, goalError, readGuidance()),
-    preferredSave: preferred,
-    preferredSaveMissing: !!preferred && !latest,
+    preferredSave: preferredSlot,
+    preferredSaveMissing: !!preferredSlot && !latest,
     backups: backupInspection.backups,
     backupAnomalies: backupInspection.anomalies,
     backupInventoryError: backupInspection.error,
@@ -779,15 +771,9 @@ function overview() {
 }
 function currentPlanningReference(profile) {
   const scan = saves.scan(store.get().settings.savePath);
-  const mode = profile.referenceMode || (profile.saveSlot ? 'slot' : 'latest');
-  const file =
-    mode === 'none'
-      ? null
-      : mode === 'slot'
-        ? scan.files.find((f) => f.name === profile.saveSlot)
-        : scan.files.find((f) => f.metadata);
+  const { mode, file, missingReason } = selectReferenceFile(profile, scan);
   let reference = null,
-    error = scan.error || '';
+    error = scan.error || (mode === 'slot' ? missingReason : '');
   if (file)
     try {
       const read = saves.details(store.get().settings.savePath, file.name);
@@ -1128,14 +1114,8 @@ app.whenReady().then(async () => {
         ) {
           if (bridge?.busy || bridge?.loadQueued) throw Error('游戏存档操作正在进行，请稍后再附加参照');
           const scan = saves.scan(current.settings.savePath),
-            mode = profile.referenceMode || (profile.saveSlot ? 'slot' : 'latest');
-          const file =
-            mode === 'none'
-              ? null
-              : mode === 'slot'
-                ? scan.files.find((f) => f.name === profile.saveSlot)
-                : scan.files.find((f) => f.metadata);
-          if (!file || !file.metadata || Date.now() - Date.parse(file.modifiedAt) < 1200)
+            { file } = selectReferenceFile(profile, scan);
+          if (!file || Date.now() - Date.parse(file.modifiedAt) < 1200)
             throw Error('当前存档参照不可读或正在更新，请保存后重新核对');
           const details = saves.details(current.settings.savePath, file.name);
           if (!details.metadata || Date.now() - Date.parse(details.modifiedAt) < 1200 || bridge?.busy)

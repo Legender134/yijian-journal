@@ -1,5 +1,6 @@
 'use strict';
 const { goalProgress, selectedReference } = require('./goal-progress.cjs');
+const { resolveReferenceMode } = require('./reference-resolver.cjs');
 const { resourceBudget, recipeGoalList, materialReport } = require('./resource-budget.cjs');
 const { journeyPlan } = require('./journey-plan.cjs');
 const { flowSnapshot } = require('./flow.cjs');
@@ -228,11 +229,11 @@ function companionSnapshot(state, catalog, reference, error = '', dialogue = nul
           mapName: reference.metadata.mapName,
         }
       : null,
-    referenceMode: profile.referenceMode || (profile.saveSlot ? 'slot' : 'latest'),
+    referenceMode: resolveReferenceMode(profile),
     referenceLabel:
-      profile.referenceMode === 'none'
+      resolveReferenceMode(profile) === 'none'
         ? '不读取游戏进度'
-        : profile.saveSlot
+        : resolveReferenceMode(profile) === 'slot'
           ? `固定参照 ${profile.saveSlot}`
           : '跟随最新有效存档',
     error,

@@ -38,6 +38,12 @@ class GameWindow {
     if (target.Length == 0) return false;
     return String.Equals(Image(pid), target, StringComparison.OrdinalIgnoreCase);
   }
+  static bool GameClient(IntPtr hwnd, out RECT rect, out uint pid) {
+    rect = new RECT();
+    pid = 0;
+    return IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetClientRect(hwnd, out rect)
+      && rect.right > 300 && rect.bottom > 200 && Match(hwnd, out pid);
+  }
   static void Emit(object value) {
     lock (gate) { Console.WriteLine(new JavaScriptSerializer().Serialize(value)); Console.Out.Flush(); }
   }
@@ -52,28 +58,49 @@ class GameWindow {
         // while a window of this assistant still owns the foreground.
         if (line.Length > 128 || !line.StartsWith("focus:")) continue;
         long h; if (!Int64.TryParse(line.Substring(6), out h)) continue;
-        uint foregroundPid, pid; GetWindowThreadProcessId(GetForegroundWindow(), out foregroundPid);
+        IntPtr focusForeground = GetForegroundWindow();
+        uint foregroundPid = 0, pid;
+        bool ownForeground = focusForeground != IntPtr.Zero
+          && GetWindowThreadProcessId(focusForeground, out foregroundPid) != 0
+          && foregroundPid == owner;
         var hwnd = new IntPtr(h);
-        bool ok = foregroundPid == owner && Match(hwnd, out pid) && IsWindowVisible(hwnd) && !IsIconic(hwnd) && SetForegroundWindow(hwnd);
+        bool ok = ownForeground && Match(hwnd, out pid) && IsWindowVisible(hwnd) && !IsIconic(hwnd) && SetForegroundWindow(hwnd);
         Emit(new { type = "focus", ok = ok });
       }} catch (IOException) {} finally { running = false; }
     }) { IsBackground = true }.Start();
+    IntPtr cachedHwnd = IntPtr.Zero;
+    uint cachedPid = 0;
     while (running) {
       IntPtr foreground = GetForegroundWindow(), found = IntPtr.Zero;
-      uint foregroundPid; GetWindowThreadProcessId(foreground, out foregroundPid);
-      uint foregroundGamePid;
-      if (IsWindowVisible(foreground) && Match(foreground, out foregroundGamePid)) found = foreground;
-      else if (target.Length != 0) EnumWindows((hwnd, unused) => {
-        uint pid; RECT rect;
-        if (IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetClientRect(hwnd, out rect) && rect.right > 300 && rect.bottom > 200 && Match(hwnd, out pid)) { found = hwnd; return false; }
-        return true;
-      }, IntPtr.Zero);
-      RECT bounds; POINT origin = new POINT();
-      bool available = found != IntPtr.Zero && !IsIconic(found) && GetClientRect(found, out bounds) && ClientToScreen(found, ref origin);
-      // C# definite-assignment rules require a fresh rect after short-circuiting.
-      GetClientRect(found, out bounds);
+      uint foregroundPid = 0;
+      bool ownForeground = foreground != IntPtr.Zero
+        && GetWindowThreadProcessId(foreground, out foregroundPid) != 0
+        && foregroundPid == owner;
+      RECT bounds = new RECT();
+      RECT rect; uint pid;
+      if (foreground != IntPtr.Zero && GameClient(foreground, out rect, out pid)) {
+        found = foreground;
+        cachedPid = pid;
+        bounds = rect;
+      } else if (cachedHwnd != IntPtr.Zero && GameClient(cachedHwnd, out rect, out pid) && pid == cachedPid) {
+        found = cachedHwnd;
+        bounds = rect;
+      } else {
+        cachedPid = 0;
+        if (target.Length != 0) EnumWindows((hwnd, unused) => {
+          RECT candidate; uint candidatePid;
+          if (!GameClient(hwnd, out candidate, out candidatePid)) return true;
+          found = hwnd;
+          cachedPid = candidatePid;
+          bounds = candidate;
+          return false;
+        }, IntPtr.Zero);
+      }
+      cachedHwnd = found;
+      POINT origin = new POINT();
+      bool available = found != IntPtr.Zero && ClientToScreen(found, ref origin);
       Emit(new { type = "window", hwnd = found.ToInt64().ToString(), available = available,
-        gameForeground = available && foreground == found, ownForeground = foregroundPid == owner,
+        gameForeground = available && foreground == found, ownForeground = ownForeground,
         x = origin.x, y = origin.y, width = bounds.right - bounds.left, height = bounds.bottom - bounds.top });
       Thread.Sleep(250);
     }

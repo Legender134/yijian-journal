@@ -1,3 +1,4 @@
+import { safeThumbnailDataUrl } from './safe-media.js';
 import { placeEntityId, entityCatalog } from './entity-catalog.js';
 import { createCodexDetailViews } from './codex-detail-views.js';
 import { compileSearch, compareSearchTitles } from './search-query.js';
@@ -9,12 +10,11 @@ import { npcQuestAffectionSources } from './npc-affection-sources.js';
 import { defaultConsultationExcludedRows } from '../shared/martial-consultation.mjs';
 export const CODEX_PAGE_SIZE = 96;
 export function codexEntries(index, statuses = new Map()) {
-  const kinds = new Map((index.world?.quests || []).map((q) => [q.id, q.kind]));
   return [...entityCatalog(index).entries.values()].map((e) =>
     e.kind === '任务'
       ? {
           ...e,
-          type: e.parentId ? '任务步骤' : kinds.get(e.id) === 'Primary' ? '主线' : '支线',
+          type: e.parentId ? '任务步骤' : e.questKind === 'Primary' ? '主线' : '支线',
           status: statuses.get(e.gameId) || '待核对',
         }
       : e.kind === '地点'
@@ -375,6 +375,7 @@ export function createGameViews({
         ? act('world-quest', esc(quest.name), 'text-btn', 'quest-' + id)
         : esc(quest.name);
     const m = file.metadata;
+    const thumbnail = safeThumbnailDataUrl(m.thumbnail);
     const maps = index.world?.maps || [];
     const places = maps.filter((place) => place.key === m.map);
     const location =
@@ -405,7 +406,7 @@ export function createGameViews({
             )
             .join('')}</details>`
         : ''
-    }${Array.isArray(m.quests) ? `<details class="save-quests save-recorded-quests"><summary>这份存档的任务记录 · ${recordedQuestRoots(m.quests).length} 项</summary><div id="save-quest-results">${questList(m.quests, 'active', m.inventory, index)}</div><p class="save-note">只展示游戏资料中可见的任务及其存档状态。未出现在列表中，不等于错过或未完成；失败原因与后续分支需在游戏内确认。</p></details>` : ''}<details class="save-quests"><summary>已记录的制作配方 · ${recipes.length} 条</summary><div class="learned-recipes">${recipes.map((r) => `<button data-action="database-detail" data-id="${r.id}">${picture(r.id)}<span class="spacer">${qualityText.name(r.id, r.name)}</span>${icon('chevron')}</button>`).join('') || '<p class="small muted">这份存档暂未识别到可展示的配方。</p>'}</div></details>${Array.isArray(m.inventory) ? `<details class="save-quests"><summary>物品记录 · ${m.inventory.length} 种</summary><label class="search-input inventory-search">${icon('search')}<input id="save-inventory-search" placeholder="查找这份存档里的物品" aria-label="搜索存档物品" maxlength="100"></label><div id="save-inventory-results">${inventoryList(m.inventory, '', index)}</div></details>` : ''}${m.thumbnail || m.difficultyName ? `<details class="save-quests"><summary>当时画面与难度</summary>${m.thumbnail ? `<div class="save-thumbnail"><img src="${m.thumbnail}" alt="这份存档自带的场景缩略图"></div>` : ''}${m.difficultyName ? `<p>难度：${esc(m.difficultyName)}</p>` : ''}</details>` : ''}</div><div class="drawer-actions">${act('backup', '备份当前整个存档目录', 'btn primary', '', 'archive')}${act('save-recap-goal', '记下这次出发', 'btn', file.name, 'feather')}</div></section>`;
+    }${Array.isArray(m.quests) ? `<details class="save-quests save-recorded-quests"><summary>这份存档的任务记录 · ${recordedQuestRoots(m.quests).length} 项</summary><div id="save-quest-results">${questList(m.quests, 'active', m.inventory, index)}</div><p class="save-note">只展示游戏资料中可见的任务及其存档状态。未出现在列表中，不等于错过或未完成；失败原因与后续分支需在游戏内确认。</p></details>` : ''}<details class="save-quests"><summary>已记录的制作配方 · ${recipes.length} 条</summary><div class="learned-recipes">${recipes.map((r) => `<button data-action="database-detail" data-id="${r.id}">${picture(r.id)}<span class="spacer">${qualityText.name(r.id, r.name)}</span>${icon('chevron')}</button>`).join('') || '<p class="small muted">这份存档暂未识别到可展示的配方。</p>'}</div></details>${Array.isArray(m.inventory) ? `<details class="save-quests"><summary>物品记录 · ${m.inventory.length} 种</summary><label class="search-input inventory-search">${icon('search')}<input id="save-inventory-search" placeholder="查找这份存档里的物品" aria-label="搜索存档物品" maxlength="100"></label><div id="save-inventory-results">${inventoryList(m.inventory, '', index)}</div></details>` : ''}${thumbnail || m.difficultyName ? `<details class="save-quests"><summary>当时画面与难度</summary>${thumbnail ? `<div class="save-thumbnail"><img src="${esc(thumbnail)}" alt="这份存档自带的场景缩略图"></div>` : ''}${m.difficultyName ? `<p>难度：${esc(m.difficultyName)}</p>` : ''}</details>` : ''}</div><div class="drawer-actions">${act('backup', '备份当前整个存档目录', 'btn primary', '', 'archive')}${act('save-recap-goal', '记下这次出发', 'btn', file.name, 'feather')}</div></section>`;
   }
   function questList(quests, filter, inventory = null, index = null) {
     const byQuestId = new Map(quests.map((q) => [q.id, q])),
