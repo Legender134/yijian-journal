@@ -3,17 +3,12 @@ const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
   path = require('node:path'),
-  os = require('node:os'),
-  vm = require('node:vm');
+  os = require('node:os');
 const { Store } = require('../src/core/store.cjs');
 const { Saves } = require('../src/core/saves.cjs');
 const { Timeline } = require('../src/core/timeline.cjs');
 const { syntheticSave } = require('./fixtures.cjs');
-const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-const start = main.indexOf('function prepareConfiguredTimeline() {'),
-  end = main.indexOf('\nfunction overview()', start);
-assert.ok(start > 0 && end > start);
-const code = main.slice(start, end) + '\nprepareConfiguredTimeline();';
+const { prepareConfiguredTimeline } = require('../src/main/startup-controller.cjs');
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yijian-startup-'));
   t.after(() => {
@@ -34,7 +29,7 @@ test('unavailable configured save directories leave startup usable and preserve 
   s.store.setPath('savePath', source);
   s.store.mutate({ type: 'settings', value: { autoBackup: false } });
   const before = fs.readFileSync(s.store.file);
-  vm.runInNewContext(code, s);
+  prepareConfiguredTimeline(s);
   assert.deepEqual(fs.readFileSync(s.store.file), before);
   assert.equal(s.store.get().settings.savePath, source);
   assert.equal(s.store.get().settings.autoBackup, false);
@@ -49,7 +44,7 @@ test('valid configured saves initialize a passive timeline without adopting or w
   const bytes = syntheticSave({ full: true });
   fs.writeFileSync(path.join(source, '29.sav'), bytes);
   s.store.setPath('savePath', source);
-  vm.runInNewContext(code, s);
+  prepareConfiguredTimeline(s);
   assert.equal(s.timeline.data.source, fs.realpathSync(source));
   assert.equal(s.timeline.data.enabled, false);
   assert.equal(s.timeline.data.ownerHash, '');
@@ -77,7 +72,7 @@ test('existing or interrupted timeline state is retained before any automatic co
       },
     };
     const before = JSON.stringify(context.timeline.data);
-    vm.runInNewContext(code, context);
+    prepareConfiguredTimeline(context);
     assert.equal(scans, 0, reason);
     assert.equal(writes, 0, reason);
     assert.equal(JSON.stringify(context.timeline.data), before, reason);
@@ -95,5 +90,5 @@ test('timeline persistence failures remain fatal instead of being mistaken for a
       },
     },
   };
-  assert.throws(() => vm.runInNewContext(code, context), /history write failure/);
+  assert.throws(() => prepareConfiguredTimeline(context), /history write failure/);
 });

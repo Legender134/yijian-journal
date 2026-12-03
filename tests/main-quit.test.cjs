@@ -1,11 +1,7 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-const code = source.slice(source.indexOf('function requestQuit()'), source.indexOf('\nconst htmlPath'));
+const { createQuitCoordinator } = require('../src/main/quit-coordinator.cjs');
 function deferred() {
   let resolve;
   const promise = new Promise((r) => {
@@ -44,8 +40,9 @@ function setup(prepare) {
     showMain: () => calls.push(['show']),
     health: () => ({}),
   };
-  vm.createContext(context);
-  vm.runInContext(code + '\nthis.request=requestQuit;', context);
+  context.request = createQuitCoordinator(context, {
+    ...context, launchInstaller: (plan) => context.launchUpdateInstall(plan),
+  }).requestQuit;
   return { context, calls };
 }
 test('main waits for existing protection work and every saved-draft reply before draining and quitting', async () => {

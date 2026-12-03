@@ -6,6 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
+const { createOverviewService } = require('../src/main/overview-service.cjs');
+const { createGameProbe, bridgeOptions, startGuidancePolling } = require('../src/main/startup-controller.cjs');
 const { createGameEnvironmentCache } = require('../src/core/environment-cache.cjs');
 const { readStableFile, readPlain } = require('../src/core/fs-stable.cjs');
 const { Saves, sha } = require('../src/core/saves.cjs');
@@ -74,7 +76,6 @@ test('the actual guidance timer and window reconciliation share a probe without 
   assert.equal(store.get().settings.savePath, selected);
   assert.equal(store.activeGuidanceInput().savePath, selected);
   t.mock.method(store, 'get', () => assert.fail('poll cloned the entire journal'));
-  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
   let now = 0,
     probes = 0,
     reconciliations = 0,
@@ -82,11 +83,9 @@ test('the actual guidance timer and window reconciliation share a probe without 
     broadcasts = 0,
     tick;
   const context = {
-    createGameEnvironmentCache: (options) => createGameEnvironmentCache({ ...options, now: () => now }),
     isTest: false,
     quitRequested: false,
     store,
-    path,
     game: null,
     windowMonitor: null,
     detectGame() {
@@ -104,7 +103,7 @@ test('the actual guidance timer and window reconciliation share a probe without 
     bridge: {
       liveGuidance(source) {
         assert.equal(source, selected);
-        assert.ok(context.getGame().installed);
+        assert.ok(getGame().installed);
         observations++;
         return { suppressedQuestIds: [] };
       },
@@ -114,25 +113,17 @@ test('the actual guidance timer and window reconciliation share a probe without 
       },
     },
   };
-  const bridgeOption = section(main, '      getGame: ', '\n');
-  vm.runInNewContext(
-    [
-      section(main, 'const gameCache = ', '\nconst timelinePreviews'),
-      section(main, 'let gameCheckedAt', '\nlet activity'),
-      section(main, 'function readGuidance(', '\nfunction readCompanion('),
-      section(main, 'function refreshGameEnvironment()', '\nfunction prepareConfiguredTimeline()'),
-      'this.getGame = ({' + bridgeOption + '}).getGame;',
-      section(main, "    let lastGuidance = '';", '    appUpdates'),
-    ].join('\n'),
-    context,
-  );
+  const gameCache = createGameProbe({ isTest: false, detect: context.detectGame, now: () => now });
+  const { getGame } = bridgeOptions(context, { gameCache, app: { getPath: () => 'fixture' } });
+  const { readGuidance, refreshGameEnvironment } = createOverviewService(context, { gameCache });
+  startGuidancePolling(context, { readGuidance, broadcast: context.broadcast, schedule: context.setInterval });
   for (now = 0; now < 5000; now += 750) {
     tick();
-    context.refreshGameEnvironment();
+    refreshGameEnvironment();
   }
   assert.deepEqual([probes, reconciliations, observations, broadcasts], [1, 1, 7, 1]);
   now = 5000;
-  context.refreshGameEnvironment();
+  refreshGameEnvironment();
   tick();
   assert.deepEqual([probes, reconciliations, observations, broadcasts], [2, 2, 8, 1]);
 });
@@ -669,7 +660,6 @@ test('H2: timeline beginSave refuses full index before pending and record/enable
 });
 
 test('H3: refreshGameEnvironment blocks synchronous re-entrancy from tray feedback while preserving retry on error', () => {
-  const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
   let calls = 0,
     reentered = 0,
     shouldThrow = true;
@@ -690,27 +680,22 @@ test('H3: refreshGameEnvironment blocks synchronous re-entrancy from tray feedba
         calls++;
         // Simulate synchronous fail() -> resultFeedback() -> updateTray() -> refreshGameEnvironment().
         reentered++;
-        context.refreshGameEnvironment();
+        refreshGameEnvironment();
         if (shouldThrow) throw Error('synthetic reconcile failure');
         return false;
       },
     },
   };
-  vm.runInNewContext(
-    section(main, 'let gameCheckedAtLastRefresh;', '\nlet activity') +
-      '\n' +
-      section(main, 'function refreshGameEnvironment()', '\nfunction prepareConfiguredTimeline()'),
-    context,
-  );
-  assert.throws(() => context.refreshGameEnvironment(), /synthetic reconcile failure/);
+  const { refreshGameEnvironment } = createOverviewService(context, { gameCache: cache });
+  assert.throws(() => refreshGameEnvironment(), /synthetic reconcile failure/);
   assert.equal(calls, 1);
   assert.equal(reentered, 1);
   // Because the failed reconciliation did not mark the snapshot processed, a later retry runs once.
   shouldThrow = false;
-  context.refreshGameEnvironment();
+  refreshGameEnvironment();
   assert.equal(calls, 2);
   // Once succeeded, repeating with the same cached snapshot is a no-op.
-  context.refreshGameEnvironment();
+  refreshGameEnvironment();
   assert.equal(calls, 2);
 });
 

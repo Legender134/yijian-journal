@@ -2,14 +2,11 @@
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
+  path = require('node:path');
 const { Store } = require('../src/core/store.cjs');
 const catalog = require('../src/data/catalog.cjs');
-const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-const start = main.indexOf("    handle('mutate', (_event, command) => {"),
-  end = main.indexOf("    handle('refresh',", start);
-assert(start >= 0 && end > start);
+const { registerJournalHandlers } = require('../src/main/ipc-journal-handlers.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 function setup(t) {
   const parent = path.join(__dirname, '..', '.test-data', 'main-personal-removal');
   fs.mkdirSync(parent, { recursive: true });
@@ -17,12 +14,7 @@ function setup(t) {
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const store = new Store(directory, catalog),
     events = [];
-  let handler;
-  vm.runInNewContext(main.slice(start, end), {
-    handle: (name, callback) => {
-      assert.equal(name, 'mutate');
-      handler = callback;
-    },
+  const handler = registeredHandler(registerJournalHandlers, 'mutate', {
     store: {
       get: () => store.get(),
       // IPC transfers plain JSON into the application's realm.

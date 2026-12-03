@@ -9,8 +9,8 @@ const root = path.resolve(__dirname, '..');
 const { Timeline } = require(path.join(root, 'src/core/timeline.cjs')),
   { Activity } = require(path.join(root, 'src/core/activity.cjs')),
   { syntheticSave } = require(path.join(root, 'tests/fixtures.cjs'));
-const main = fs.readFileSync(path.join(root, 'src/main.cjs'), 'utf8'),
-  renderer = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
+const { registerBridgeHandlers } = require('../src/main/ipc-bridge-handlers.cjs');
+const renderer = fs.readFileSync(path.join(root, 'src/renderer/app.js'), 'utf8');
 function section(source, start, end) {
   const a = source.indexOf(start),
     b = source.indexOf(end, a);
@@ -43,11 +43,7 @@ function setup(t) {
     broadcast: () => {},
     overview: () => ({ activity: activity.get() }),
   };
-  vm.runInNewContext(section(main, "    handle('node-draft',", "    handle('quit-ready',"), globals);
-  vm.runInNewContext(
-    section(main, "    handle('timeline-update',", "    handle('timeline-release',"),
-    globals,
-  );
+  registerBridgeHandlers(globals, globals);
   const envelope =
     (fn) =>
     async (...args) => {

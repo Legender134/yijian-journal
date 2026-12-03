@@ -4,13 +4,10 @@ const test = require('node:test'),
 const fs = require('node:fs'),
   path = require('node:path'),
   vm = require('node:vm');
-const main = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-function section(start, end) {
-  const a = main.indexOf(start),
-    b = main.indexOf(end, a);
-  assert.ok(a >= 0 && b > a);
-  return main.slice(a, b);
-}
+const { registerProtectionHandlers, createProtectionJob } = require('../src/main/ipc-protection-handlers.cjs');
+const { createBridgeActions } = require('../src/main/ipc-bridge-handlers.cjs');
+const { createOperationFeedback } = require('../src/main/window-manager.cjs');
+const { registeredHandler } = require('./main-ipc-fixture.cjs');
 function setup(flags = {}) {
   const messages = [],
     commands = [];
@@ -28,17 +25,10 @@ function setup(flags = {}) {
     broadcast: (...args) => messages.push(args),
     resultFeedback: (...args) => messages.push(args),
     clearOperationFault: () => {},
-    enrich: () => ({ mapName: '合成地点' }),
     updateTray: () => {},
   };
-  vm.createContext(context);
-  vm.runInContext(
-    section('async function protectionJob(', '\nlet gameCheckedAt') +
-      '\n' +
-      section('async function quickSave()', '\nfunction updateTray(') +
-      '\nthis.job = protectionJob; this.quick = quickSave;',
-    context,
-  );
+  context.job = createProtectionJob(context, context);
+  context.quick = createBridgeActions(context, context).quickSave;
   return { context, messages, commands };
 }
 test('a protection job never starts while a native command is running or queued', async () => {
@@ -118,7 +108,6 @@ function restoreSetup(t, { answer = 1, failPrepare = false, failRestore = false,
   const activity = new Activity(directory),
     calls = [],
     events = [];
-  let handler;
   const context = {
     activity,
     isTest: true,
@@ -129,8 +118,8 @@ function restoreSetup(t, { answer = 1, failPrepare = false, failRestore = false,
     checkedBackup: (_id, verify) => verify(),
     bridge: { busy: false, canStop: () => true },
     timeline: { data: {} },
-    realDirectory: (value) => value,
-    assertPlainDirectory: (value) => value,
+    resolveDirectory: (value) => value,
+    assertTargetDirectory: (value) => value,
     store: { get: () => ({ settings: { savePath: 'synthetic-target-SaveGames' } }) },
     protectionArchives: {
       history: async () => ({
@@ -165,20 +154,10 @@ function restoreSetup(t, { answer = 1, failPrepare = false, failRestore = false,
     },
     dialog: { showMessageBox: async () => ({ response: answer }) },
     overview: () => ({}),
-    handle: (name, callback) => {
-      assert.equal(name, local ? 'restore' : 'protection-restore');
-      handler = callback;
-    },
   };
-  vm.createContext(context);
-  vm.runInContext(
-    section('function resultFeedback(', '\nfunction bridgeEvent(') +
-      '\n' +
-      (local
-        ? section("    handle('restore',", "    handle('choose-saves',")
-        : section("    handle('protection-restore',", "    handle('export',")),
-    context,
-  );
+  const handler = registeredHandler(registerProtectionHandlers, local ? 'restore' : 'protection-restore', {
+    ...context, ...createOperationFeedback(context, context),
+  });
   return { handler, activity, directory, calls, events, context };
 }
 

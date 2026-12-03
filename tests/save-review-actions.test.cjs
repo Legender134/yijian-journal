@@ -51,13 +51,15 @@ test('missing fixed progress never silently reviews another save; empty and sing
   assert.doesNotMatch(render('2.sav', files, false), /compact-save-history/);
 });
 
+const refModeStart = source.indexOf('const profileReferenceMode ='),
+  refModeEnd = source.indexOf('const defaultFollow =', refModeStart);
 const modalStart = source.indexOf('function saveSlotModal('),
   modalEnd = source.indexOf('function searchModal(', modalStart);
 const handleStart = source.indexOf('async function handle('),
   switchStart = source.indexOf('  switch (action)', handleStart),
   caseStart = source.indexOf("    case 'save-slot':", switchStart),
   caseEnd = source.indexOf("    case 'save-slot-save':", caseStart);
-assert(modalStart > 0 && modalEnd > modalStart && caseEnd > caseStart);
+assert(refModeStart > 0 && refModeEnd > refModeStart && modalStart > 0 && modalEnd > modalStart && caseEnd > caseStart);
 const stale = [
   { name: '1.sav', metadata: { mapName: '梧桐村' } },
   { name: '3.sav', metadata: { mapName: '武当派' } },
@@ -90,7 +92,8 @@ function harness() {
       when: () => '',
     });
   vm.runInContext(
-    source.slice(modalStart, modalEnd) +
+    source.slice(refModeStart, refModeEnd) +
+      source.slice(modalStart, modalEnd) +
       source.slice(handleStart, switchStart) +
       '  switch (action) {\n' +
       source.slice(caseStart, caseEnd) +

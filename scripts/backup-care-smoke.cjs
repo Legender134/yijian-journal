@@ -570,6 +570,11 @@ async function tempRememberedFlow(machine) {
   await close();
 }
 function sourceHashes() {
+  const mainModules = fs
+    .readdirSync(path.join(base, 'src/main'))
+    .filter((name) => name.endsWith('.cjs'))
+    .sort()
+    .map((name) => `src/main/${name}`);
   return Object.fromEntries(
     [
       'scripts/backup-care-smoke.cjs',
@@ -578,6 +583,7 @@ function sourceHashes() {
       'src/core/protection-status.cjs',
       'src/core/store.cjs',
       'src/main.cjs',
+      ...mainModules,
       'src/preload.cjs',
       'src/renderer/app.js',
     ].map((name) => [name, fileHash(path.join(base, name))]),

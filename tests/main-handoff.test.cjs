@@ -1,15 +1,8 @@
 'use strict';
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
+const { createMainPresenter, registerWindowActions } = require('../src/main/window-manager.cjs');
 const { EventEmitter } = require('node:events');
-const source = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
-const body = source.slice(
-  source.indexOf("    handle('window', async"),
-  source.indexOf('    windowMonitor = new GameWindow('),
-);
 function setup({
   ready = true,
   fromCompanion = true,
@@ -50,7 +43,7 @@ function setup({
       handler = fn;
     },
     owner: () => (fromCompanion ? small : main),
-    handbookContext: (value) => value,
+    parseContext: (value) => value,
     store: { get: () => ({ activeProfileId: 'current' }) },
     showMain: () => {
       calls.push(['show']);
@@ -73,14 +66,10 @@ function setup({
     mainPaintWaiters: new WeakMap(),
     mainWindow: null,
     makeWindow: () => main,
-    setTimeout: (fn) => setTimeout(fn, timeout),
-    clearTimeout,
+    paintTimeoutMs: timeout,
   };
-  const showSource = source.slice(
-    source.indexOf('function showMain()'),
-    source.indexOf('function detected()'),
-  );
-  vm.runInNewContext((actual ? showSource : '') + '\n' + body, context);
+  if (actual) context.showMain = createMainPresenter(context, context);
+  registerWindowActions(context, context);
   return { calls, context, main, run: (reading) => handler({}, 'main', reading) };
 }
 test('handbook handoff restores the destination before hiding its click source and preserves the reading context', async () => {
@@ -156,10 +145,6 @@ test('a recreated main that never paints times out without hiding the companion'
 });
 
 test('failed or timed-out first load is discarded and retry waits for a genuinely new main', async () => {
-  const showSource = source.slice(
-    source.indexOf('function showMain()'),
-    source.indexOf('function detected()'),
-  );
   for (const failure of ['load', 'timeout']) {
     let handler;
     const windows = [],
@@ -198,7 +183,7 @@ test('failed or timed-out first load is discarded and retry waits for a genuinel
         handler = fn;
       },
       owner: () => small,
-      handbookContext: (value) => value,
+      parseContext: (value) => value,
       store: { get: () => ({ activeProfileId: 'current' }) },
       companion: {
         window: small,
@@ -211,10 +196,9 @@ test('failed or timed-out first load is discarded and retry waits for a genuinel
       pendingActions: new Map(),
       nativePaintReady: new WeakSet(),
       mainPaintWaiters: new WeakMap(),
-      setTimeout: (fn) => setTimeout(fn, 5),
-      clearTimeout,
+      paintTimeoutMs: 5,
     };
-    vm.runInNewContext(showSource + '\n' + body, context);
+    registerWindowActions(context, { ...context, showMain: createMainPresenter(context, context) });
     const first = handler({}, 'main');
     if (failure === 'load') windows[0].webContents.emit('did-fail-load');
     await assert.rejects(first, /主窗口/);
