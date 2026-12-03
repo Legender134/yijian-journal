@@ -517,7 +517,7 @@ test('Qingyun Fan keeps uncertain consultation as a lead even when an NPC owns i
       { id: 'skill-101', level: 10 },
     ],
   };
-  index.entries.push(person);
+  index.entries = [...index.entries, person];
   const progress = {
     people: [
       {

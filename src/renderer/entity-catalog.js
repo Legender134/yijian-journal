@@ -18,7 +18,7 @@ export function entityCatalog(index) {
   const quests = list(index.world?.quests);
   const maps = list(index.world?.maps);
   const entries = new Map(list(index.entries).map((e) => [e.id, e]));
-  for (const q of quests) entries.set(q.id, { ...q, kind: '任务' });
+  for (const q of quests) entries.set(q.id, { ...q, questKind: q.kind, kind: '任务' });
   const placeChoices = new Map();
   for (const place of maps) {
     const id = placeEntityId(place, maps);

@@ -1,21 +1,8 @@
 'use strict';
 const { createHash } = require('node:crypto');
-const MAX_PRIORITY = 142;
-const ownerId = /^(?:@draft|@recipe-goals|@gift:[A-Za-z0-9][A-Za-z0-9_-]{0,79}|[A-Za-z0-9-]{1,80})$/;
-function validateResourcePriority(order = []) {
-  if (
-    !Array.isArray(order) ||
-    order.length > MAX_PRIORITY ||
-    new Set(order).size !== order.length ||
-    order.some((id) => typeof id !== 'string' || !ownerId.test(id))
-  )
-    throw Error('制作与赠礼的物资顺序无效');
-  return order;
-}
-function orderedOwnerIds(order, available) {
-  validateResourcePriority(order);
-  return [...order.filter((id) => available.includes(id)), ...available.filter((id) => !order.includes(id))];
-}
+const { validateResourcePriority, orderedOwnerIds } = require('./resource-priority-order.cjs');
+const { resourceBudget } = require('./resource-budget.cjs');
+
 function priorityReferenceProfile(profile, referenceName) {
   if (referenceName === undefined) return profile;
   if (
@@ -57,8 +44,6 @@ function priorityFingerprint(profile, reference) {
 }
 function resourcePriorityPreview(profile, reference, order) {
   validateResourcePriority(order);
-  // Lazy import avoids a cycle: the budget uses the small order validator.
-  const { resourceBudget } = require('./resource-budget.cjs');
   const before = resourceBudget(profile, reference),
     available = before.priorityOwners.map((o) => o.id);
   if (order.length && (order.length !== available.length || order.some((id) => !available.includes(id))))

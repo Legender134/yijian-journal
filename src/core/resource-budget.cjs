@@ -5,7 +5,7 @@ const { availableInventory } = require('./reservations.cjs');
 const { createHash } = require('node:crypto');
 const { selectedReference } = require('./goal-progress.cjs');
 const { craftingStages } = require('./crafting-stages.cjs');
-const { validateResourcePriority, orderedOwnerIds } = require('./resource-priority.cjs');
+const { validateResourcePriority, orderedOwnerIds } = require('./resource-priority-order.cjs');
 const gameEntries = require('../data/game-index.json').entries;
 const giftPeople = new Map(
   [

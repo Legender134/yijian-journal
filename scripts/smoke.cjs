@@ -130,7 +130,7 @@ async function handoffToMain(trigger) {
   // Minimize an existing destination on every handoff. The closed-main case
   // must create its destination through the real click, not test setup.
   await app.evaluate(({ BrowserWindow }) => {
-    const live = (w) => !w.isDestroyed() && !w.webContents.isDestroyed();
+    const live = (w) => !w?.isDestroyed?.() && !w?.webContents?.isDestroyed?.();
     const main = BrowserWindow.getAllWindows().find(
       (w) => live(w) && !w.webContents.getURL().includes('compact=1'),
     );
@@ -153,7 +153,7 @@ async function handoffToMain(trigger) {
   });
   await trigger.click();
   const native = await app.evaluate(async ({ BrowserWindow }) => {
-    const live = (w) => !w.isDestroyed() && !w.webContents.isDestroyed();
+    const live = (w) => !w?.isDestroyed?.() && !w?.webContents?.isDestroyed?.();
     if (!globalThis.smokeNativeHandoff)
       await new Promise((resolve, reject) => {
         const source = BrowserWindow.getAllWindows().find(

@@ -1,3 +1,4 @@
+import { safeThumbnailDataUrl } from './safe-media.js';
 export function createProtectionViews({
   backupViews,
   journalPage,
@@ -150,10 +151,11 @@ export function createProtectionViews({
   }
   function preview(file) {
     const m = file.metadata;
+    const thumbnail = m ? safeThumbnailDataUrl(m.thumbnail) : '';
     const index = getIndex();
     return `<section class="drawer save-drawer" role="dialog" aria-modal="true" aria-label="历史存档只读回顾"><div class="drawer-head"><span class="small muted">离线档案 / 当时的进度</span>${iconButton('close-overlay', 'close', '关闭回顾')}</div><div class="drawer-body"><div class="tag-row">${pill('只读历史', 'green')}${pill('未绑定本机')}</div><h1>${esc(file.name)}</h1><p>${when(file.modifiedAt)} · ${bytes(file.bytes)}</p>${
       m
-        ? `${m.thumbnail ? `<div class="save-thumbnail"><img src="${m.thumbnail}" alt="历史存档自带的场景缩略图"></div>` : ''}<div class="detail-stat-grid"><div><small>场景</small><strong>${mapLabel(m.map, m.mapName || m.map || '未知')}</strong></div><div><small>累计游玩</small><strong>${hours(m.playSeconds)}</strong></div><div><small>铜钱</small><strong>${m.money ?? '未读取'}</strong></div></div><h3>当时的任务记录</h3>${(m.quests || []).map((q) => `<div class="world-rule"><span>${nativeLabel(index.world?.quests || [], q.id, q.name || '任务 #' + q.id)}</span><span>${{ 0: '未开始', 1: '进行中', 2: '失败', 3: '未接受', 4: '已完成' }[q.step] || '状态未知'}</span></div>`).join('') || '<p class="small muted">没有可读取的任务记录</p>'}<details><summary>当时的背包 · ${m.inventory?.length ?? '未读取'} 条记录</summary>${(
+        ? `${thumbnail ? `<div class="save-thumbnail"><img src="${esc(thumbnail)}" alt="历史存档自带的场景缩略图"></div>` : ''}<div class="detail-stat-grid"><div><small>场景</small><strong>${mapLabel(m.map, m.mapName || m.map || '未知')}</strong></div><div><small>累计游玩</small><strong>${hours(m.playSeconds)}</strong></div><div><small>铜钱</small><strong>${m.money ?? '未读取'}</strong></div></div><h3>当时的任务记录</h3>${(m.quests || []).map((q) => `<div class="world-rule"><span>${nativeLabel(index.world?.quests || [], q.id, q.name || '任务 #' + q.id)}</span><span>${{ 0: '未开始', 1: '进行中', 2: '失败', 3: '未接受', 4: '已完成' }[q.step] || '状态未知'}</span></div>`).join('') || '<p class="small muted">没有可读取的任务记录</p>'}<details><summary>当时的背包 · ${m.inventory?.length ?? '未读取'} 条记录</summary>${(
             m.inventory || []
           )
             .map(

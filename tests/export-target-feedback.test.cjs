@@ -165,20 +165,14 @@ test('an unrelated temporary-file EEXIST retains its original error and is not r
   assert.equal(calls, 1);
   assert.equal(fs.existsSync(file), false);
 });
-test('the destination receipt gives filename advice, keeps raw diagnostics inside collapsed details, and leaves other guidance intact', () => {
-  const context = {};
-  vm.createContext(context);
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/protection-views.js'), 'utf8');
-  vm.runInContext(
-    source.replace('export function createProtectionViews', 'function createProtectionViews'),
-    context,
-  );
+test('the destination receipt gives filename advice, keeps raw diagnostics inside collapsed details, and leaves other guidance intact', async () => {
+  const { createProtectionViews } = await import('../src/renderer/protection-views.js');
   const esc = (value) =>
       String(value).replace(
         /[&<>"']/g,
         (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
       ),
-    views = context.createProtectionViews({ esc, pill: () => '', when: () => '合成时间' }),
+    views = createProtectionViews({ esc, pill: () => '', when: () => '合成时间' }),
     message = '完整保护资料未导出：目标已存在，请另选新文件名后重试；原文件已保留，未被覆盖。',
     diagnostic = 'Protection file already exists; choose a new filename';
   const html = views.exportResult({

@@ -3,6 +3,7 @@
 // JSON-only user intent. Save-derived facts never enter this persisted state.
 const world = require('../data/world-index.json');
 const game = require('../data/game-index.json');
+const { intentFingerprint } = require('./intent-fingerprint.cjs');
 const MAX = { places: 244, todos: 300, gifts: 100, handledActionIds: 2000 };
 const localId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const actionId = /^journey:[a-z-]+:[a-f0-9]{32}$/;
@@ -49,9 +50,8 @@ function unique(list, key, label) {
 // Portable intent validation deliberately permits historical source pointers.
 // Existence is checked against current main-process actions when adding a step.
 function validateItinerary(value, { placeExists = (v) => /^place-\d{1,9}$/.test(v) } = {}) {
-  // Lazy import avoids the intent-drafts -> journey-state module dependency.
   // Reject non-JSON descriptors before reading any itinerary or source field.
-  require('./intent-drafts.cjs').intentFingerprint(value);
+  intentFingerprint(value);
   exact(value, ['name', 'status', 'steps'], '本次行程');
   text(value.name, 80, '行程名称', false);
   if (!['draft', 'active', 'ended'].includes(value.status)) throw Error('行程状态无效');
@@ -174,7 +174,7 @@ function createJourneyStateTools({ world: worldIndex, game: gameIndex }) {
   // Returns a new state. The caller must validate the whole profile and use the
   // existing atomic store; no write, clock, random ID, or game API lives here.
   function applyJourneyCommand(state, command, { actionIds = [], actions = [], itinerarySteps = [] } = {}) {
-    require('./intent-drafts.cjs').intentFingerprint(command);
+    intentFingerprint(command);
     validateJourneyState(state);
     const schemas = {
       'journey-place-put': ['type', 'placeId', 'note', 'favorite', 'done'],

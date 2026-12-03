@@ -6,6 +6,7 @@ const fs = require('node:fs'),
   vm = require('node:vm');
 const { protectionStatus } = require('../src/core/protection-status.cjs');
 const { goalProgress } = require('../src/core/goal-progress.cjs');
+const { selectReferenceFile } = require('../src/core/reference-resolver.cjs');
 const { resourceBudget } = require('../src/core/resource-budget.cjs');
 const { journeyPlan } = require('../src/core/journey-plan.cjs');
 const { flowSnapshot } = require('../src/core/flow.cjs');
@@ -116,6 +117,7 @@ test('overview shares one current timeline snapshot and retains fields and prote
     readProtectionExportResult: () => null,
     protectionStatus,
     goalProgress,
+    selectReferenceFile,
     resourceBudget,
     journeyPlan,
     flowSnapshot,
