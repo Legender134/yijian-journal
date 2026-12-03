@@ -83,9 +83,11 @@ function project(questRows, skillRows, gameData = game, worldData = world) {
     byId.set(raw.QuestId, rows);
   }
   const sequenceSteps = new Map();
+  const openingChoiceIds = new Set(openingChoiceSource.steps.map((step) => step.questId));
   for (const source of [sequenceSource, openingChoiceSource]) {
     if (String(gameData.build) !== source.build) continue;
     for (const step of source.steps) {
+      if (source === sequenceSource && openingChoiceIds.has(step.questId)) continue;
       const rows = byId.get(step.questId);
       const raw = rows?.[0];
       if (

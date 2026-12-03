@@ -309,6 +309,57 @@ export function createWorldViews({
         '',
       )}</div>${places.map((group) => `<details><summary>${esc(group.mention)}${group.mention !== group.name ? ' · 相关资料名称：' + esc(group.name) : ''}${group.choices.length > 1 ? ' · ' + group.choices.length + ' 个场景' : ''}</summary>${group.choices.map((place) => act('world-place', esc(placeChoiceLabel(place, index.world.maps)), 'text-btn', placeEntityId(place, index.world.maps), 'map')).join('')}</details>`).join('')}</details>`;
   }
+  function placeMapHints(index, mapKey) {
+    const mapHints = (index.questMapHints?.events || []).filter((row) => row.mapKey === mapKey);
+    const mapCandidates = (index.questMapHints?.streamingParentCandidates || []).filter((row) => row.mapKey === mapKey);
+    if (!mapHints.length && !mapCandidates.length) return '';
+    const entries = entityCatalog(index).entries;
+    const hints = mapHints.length
+      ? `<details class="detail-block entity-map-quest-hints"><summary>相关地图事件 · ${mapHints.length} 条</summary><p>静态线索，实际触发情况待确认。</p>${mapHints.map((row) => {
+          const quest = entries.get('quest-' + row.questId);
+          const recognized = [];
+          let unknown = !row.conditions.length;
+          for (const condition of row.conditions) {
+            const isQuest = condition.type === 'PreQuest' || condition.type === 'NoQuest';
+            const isItem = condition.type === 'Item' || condition.type === 'ItemMax';
+            const isTeam = condition.type === 'TeamMember';
+            const entity = entries.get(`${isQuest ? 'quest' : isTeam ? 'npc' : 'item'}-${condition.id}`);
+            if ((!isQuest && !isItem && !isTeam) || !entity ||
+                (condition.type === 'PreQuest' && ![0, 1, 2, 3, 4].includes(condition.value)) ||
+                (isItem && (!Number.isSafeInteger(condition.value) || condition.value < 1))) {
+              unknown = true;
+              continue;
+            }
+            recognized.push({ ...condition, name: entity.name });
+          }
+          const conditions = completionChecks(recognized).map((check) => esc(check.text));
+          if (unknown) conditions.push('其他条件待确认');
+          return `<div>${quest ? questLink(quest) : esc('相关任务')}<p>条件：${conditions.join('；')}</p></div>`;
+        }).join('')}</details>`
+      : '';
+    const candidateHints = mapCandidates.length
+      ? `<details class="detail-block entity-map-quest-hints"><summary>可能相关的任务 · ${mapCandidates.length} 条</summary><p>静态线索，实际触发情况待确认。</p>${mapCandidates.map((row) => {
+          const quest = entries.get('quest-' + row.questId);
+          let unknown = false;
+          const descriptions = row.conditions.flatMap((c) => {
+            const kind = ['PreQuest', 'NoQuest'].includes(c.type) ? 'quest' : c.type === 'TeamMember' ? 'npc' : ['Item', 'ItemMax'].includes(c.type) ? 'item' : '';
+            const entity = kind && entries.get(`${kind}-${c.id}`);
+            if (entity && kind === 'item' && Number.isSafeInteger(c.value) && c.value > 0) {
+              const name = act('database-detail', esc(entity.name), 'text-btn', entity.id);
+              return [c.type === 'Item' ? `${name} × ${c.value}` : `${name}：${c.value === 1 ? '未持有' : `数量少于 ${c.value}`}`];
+            }
+            if (entity && ((c.type === 'PreQuest' && [1, 4].includes(c.value)) || c.type === 'NoQuest' || c.type === 'TeamMember')) {
+              const suffix = c.type === 'PreQuest' ? (c.value === 1 ? '进行中' : '已完成') : c.type === 'NoQuest' ? '尚无记录' : '在队';
+              return [act(kind === 'quest' ? 'world-quest' : 'database-detail', esc(entity.name), 'text-btn', entity.id) + suffix];
+            }
+            unknown = true;
+            return [];
+          });
+          if (unknown) descriptions.push('其他条件待确认');
+          return `<div>${quest ? questLink(quest) : esc('相关任务')}${descriptions.length ? `<p>${descriptions.join('；')}</p>` : ''}</div>`;
+        }).join('')}</details>` : '';
+    return hints + candidateHints;
+  }
   function placeDetail(index, id, view) {
     prepare(index);
     const candidates = index.world.maps.filter((m) => placeEntityId(m, index.world.maps) === id);
@@ -397,7 +448,7 @@ export function createWorldViews({
       ),
     ];
     const storyClues = (placeStoryClues[place.key] || []).map((clue) => `<p>${richText(clue)}</p>`).join('');
-    return `<section class="drawer world-drawer" role="dialog" aria-modal="true" aria-label="地点资料"><div class="drawer-head"><span class="small muted">地点图鉴</span>${iconButton('close-overlay', 'close', '关闭地点资料')}</div><div class="drawer-body"><h1>${esc(place.name)}</h1>${storyClues ? `<section class="detail-block">${storyClues}</section>` : ''}${current}${placeMap(index, id)}${placeEntityId(place, index.world.maps) === place.id ? act('journey-place-dialog', '记为地点目标', 'btn', place.id, 'pin') : ''}<details class="detail-block"><summary>任务相关人物 · ${npcIds.length}</summary><div class="related-items">${npcIds.map((id) => `<span>${npc(id, index)}</span>`).join('') || '<p class="small muted">暂无关联人物。</p>'}</div></details><details class="detail-block"><summary>关联任务与步骤 · ${related.length}</summary><div class="world-steps">${related.map((q) => `<div class="world-step">${questLink(q)}${pill(status(q, view))}</div>`).join('') || '<p class="small muted">暂无关联任务。</p>'}</div></details></div></section>`;
+    return `<section class="drawer world-drawer" role="dialog" aria-modal="true" aria-label="地点资料"><div class="drawer-head"><span class="small muted">地点图鉴</span>${iconButton('close-overlay', 'close', '关闭地点资料')}</div><div class="drawer-body"><h1>${esc(place.name)}</h1>${storyClues ? `<section class="detail-block">${storyClues}</section>` : ''}${current}${placeMap(index, id)}${placeMapHints(index, place.key)}${placeEntityId(place, index.world.maps) === place.id ? act('journey-place-dialog', '记为地点目标', 'btn', place.id, 'pin') : ''}<details class="detail-block"><summary>任务相关人物 · ${npcIds.length}</summary><div class="related-items">${npcIds.map((id) => `<span>${npc(id, index)}</span>`).join('') || '<p class="small muted">暂无关联人物。</p>'}</div></details><details class="detail-block"><summary>关联任务与步骤 · ${related.length}</summary><div class="world-steps">${related.map((q) => `<div class="world-step">${questLink(q)}${pill(status(q, view))}</div>`).join('') || '<p class="small muted">暂无关联任务。</p>'}</div></details></div></section>`;
   }
   return { page, questDetail, placeDetail, requirementRows };
 }

@@ -18,6 +18,11 @@ const openingItemLabel = (action) => {
 const openingWeaponChoices = [5079, 5081, 5080].flatMap((id) => {
   const chest = (openingCodex.gatherSources || []).find((source) => source.selectionQuestId === id);
   const initial = (openingCodex.hiddenSteps[id]?.sequenceOutcomes || [])
+    .filter(
+      (outcome) =>
+        outcome.condition?.startsWith('opening-') &&
+        outcome.source?.requirements?.some((row) => row.type === 'PreQuest' && row.id === id && row.value === 1),
+    )
     .flatMap((outcome) => outcome.actions)
     .filter((action) => action.type === 'CItem' && action.value > 0);
   if (!chest || !initial.length) return [];
@@ -3663,7 +3668,7 @@ module.exports = {
       steps: [
         '在天水城客栈院内及门口附近找胡商安东尼；这是社区接取地点，不是当前在场证明。',
         '交付锦缎×10后，可选鸡血石、田黄石或芙蓉石。',
-        '后续会检查天青台盏：已有可核对交付；没有时，可留意苍岚村李胡子与鹰愁谷的后续。交付后的选项为祖母绿或紫水晶。',
+        '后续会检查天青台盏。已持有时可核对交付选项，缺少时可留意苍岚村李胡子与鹰愁谷的后续。两条路线的交付结算配置扣除天青台盏×1，交付后可选祖母绿或紫水晶。',
         '兑换开放后，祖母绿与紫水晶可等量互换；鸡血石、田黄石、芙蓉石之间也可等量互换。',
       ],
       choices: [],
@@ -4429,7 +4434,7 @@ module.exports = {
       deadlineLabel: '取回军情、返回峋谷关交付之前',
       recommendation: {
         hint: '塞外风光：先去临昌救白锦',
-        caution: '直接交军情可能进入「血染峋谷」；两路奖励能否在同一周目取得尚待确认。',
+        caution: '直接交军情可能进入「血染峋谷」，该任务记录描述白锦身亡。两路奖励能否在同一周目取得尚待确认。',
         goal: '保留白锦存活与后续队友内容',
         action: '先留一份可回读进度；去临昌左下的渊军营寨找白锦，完成救人战斗后再回峋谷关将军府。',
         reasonBrief: '临昌救人路线可能获得天罗地网钉。',
@@ -4967,6 +4972,7 @@ module.exports = {
       untilAnyStarted: [5317],
       deadlineLabel: '资深晋升剧情出现前接取，晋升结算前完成',
       severity: 'reminder',
+      adviceBeforeAccept: true,
       warning: '莫问授剑后向道微接清剿野猪；先完成，再晋升资深弟子。',
       pickup: {
         place: '武当洞玄殿 → 野猪林',
@@ -5683,9 +5689,11 @@ module.exports = {
       severity: 'reminder',
       proactive: true,
       title: '回武当取人面蛛',
-      questId: 17020,
+      questId: null,
+      progressQuestId: 17020,
       chapterRoots: [],
       afterAllComplete: [16307],
+      requireCompletedAnchors: true,
       afterLabels: { 16307: '向童安索取人面蛛' },
       untilAnyRecorded: [17021, 7007],
       untilAnyStarted: [],
@@ -5700,7 +5708,8 @@ module.exports = {
       ],
       advanceEffects: [
         {
-          questId: 17020,
+          questId: null,
+          progressQuestId: 17020,
           name: '莲芯送来的人面蛛',
           scope: 'accept',
           effect: '龙蛇不辨开场后，尚未触发的送达不再满足这处入口条件。',
@@ -5952,7 +5961,7 @@ module.exports = {
       },
       recommendation: {
         hint: '禁地前先另存；三人、孤身均可留意乘黄御风',
-        caution: '第二战须提前击败白惟一；仅撑到自动胜利拿不到他的击败掉落。',
+        caution: '第二战须在自动胜利前击败白惟一才能取得他的掉落。多人路线不含本次乘黄御风、太极九宫履图纸和羊脂净瓶图纸。',
         compact: {
           action: '先另存；想要协战选三人，想多拿丹药可选孤身。',
           reason: '保留奖励路线，并有燕未还、荀杳杳协战。',
@@ -6160,7 +6169,7 @@ module.exports = {
     },
     {
       id: 'yuanqi-return-followthrough',
-      compactWarning: '元启心结：先留线索，再回天剑宗点醒他',
+      compactWarning: '先留线索，再回天剑宗完成「点醒元启」。若未完成，天佛窟有元启失控袭击同伴的分支。',
       recommendation: {
         goal: '避免元启在天佛窟失控',
         action: '优先完成弟子房寻物，再回天剑宗完成「点醒元启」；已有肖寒光比剑线索也可。',
@@ -6202,7 +6211,7 @@ module.exports = {
     {
       id: 'yanfu-investigation-choice',
       coveredChoiceSteps: [21132, 21141],
-      compactWarning: '阎浮镇凶案：想继续追查，选「继续调查」',
+      compactWarning: '阎浮镇凶案若选「放弃调查」，可能结束「查明真相」分支。想追查请选「继续调查」。',
       title: '阎浮镇凶案：勘验尸体后是否继续调查',
       questId: 21050,
       chapterRoots: [20000],
@@ -6389,7 +6398,7 @@ module.exports = {
     },
     {
       id: 'ending-commitment',
-      compactWarning: '清虚初次表态可能影响后续路线，先另存',
+      compactWarning: '向清虚初次表态前可另存。社区攻略称答应接任掌门可能影响重建天机宫和救商颂的后续。',
       kind: 'stage',
       recommendation: {
         goal: '优先保留天机宫、救商颂与武学收集路线',

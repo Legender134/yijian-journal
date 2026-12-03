@@ -42,6 +42,7 @@ function createFlowProjector({
   materials: materialContent = materialGuide,
 }) {
   const quests = new Map(w.quests.map((q) => [q.gameId, q]));
+  const publicQuestIds = Object.freeze(w.quests.map((q) => q.id));
   // A few verified pickup dialogs have no visible title in the quest table.
   // Keep their narrow projection with the flow contract, not the world index.
   for (const q of content.pickupQuests || [])
@@ -393,6 +394,7 @@ function createFlowProjector({
         name: cleanName(q.name),
         targets,
         blockedWindow,
+        ...(completionWarning ? { baseAction: action } : {}),
         nextAction: completionWarning ? `${action}；${completionWarning}` : action,
         description: q.description,
         people: npcs,
@@ -554,8 +556,10 @@ function createFlowProjector({
       metadata,
     });
     const projectedRules = (content.rules || []).map((rule) => {
-      const status = rule.questId ? step(rule.questId) : undefined;
-      const knownFamily = rule.questId && quests.get(rule.questId) ? family(quests.get(rule.questId)) : [];
+      const progressQuestId = rule.progressQuestId ?? rule.questId;
+      const status = step(progressQuestId);
+      const progressQuest = quests.get(progressQuestId);
+      const knownFamily = progressQuest ? family(progressQuest) : [];
       const pickupWindow = rule.pickupWindow;
       const activeFamily = status === 1 || knownFamily.some((q) => step(q.gameId) === 1 && !blocked(q));
       const activeRule = pickupWindow?.independentStep ? step(pickupWindow.stepId) === 1 : activeFamily;
@@ -670,19 +674,19 @@ function createFlowProjector({
         [...(rule.decisionSteps || []), ...(rule.trackedDecisionSteps || [])].some((id) =>
           [2, 4].includes(step(id)),
         );
-      const affectedTasks = (rule.advanceEffects || [])
-        .filter(
-          (effect) =>
-            (!effect.onlyWhileActive || !available || step(effect.questId) === 1) &&
-            (!effect.onlyBeforeAccept || !quests.get(effect.questId) ||
-              (!family(quests.get(effect.questId)).some((task) => step(task.gameId) === 1) &&
-                ![2, 4].includes(step(effect.questId)))) &&
-            (!effect.questId || ![2, 4].includes(step(effect.questId))),
-        )
-        .map((effect) => {
-          const task = quests.get(effect.questId);
-          const accepted = task && family(task).some((entry) => step(entry.gameId) === 1 && !blocked(entry));
-          return {
+      const affectedTasks = (rule.advanceEffects || []).flatMap((effect) => {
+        const state = step(effect.progressQuestId ?? effect.questId);
+        if ([2, 4].includes(state) || (effect.onlyWhileActive && available && state !== 1)) return [];
+        const task = quests.get(effect.questId);
+        const related = effect.progressQuestId == null && task ? family(task) : [];
+        if (effect.onlyBeforeAccept && (state === 1 || related.some((entry) => step(entry.gameId) === 1)))
+          return [];
+        const accepted =
+          effect.progressQuestId != null
+            ? state === 1
+            : related.some((entry) => step(entry.gameId) === 1 && !blocked(entry));
+        return [
+          {
             ...effect,
             name: effect.name || cleanName(task?.name || '任务名称待核对'),
             effect:
@@ -690,8 +694,9 @@ function createFlowProjector({
                 ? effect.acceptedEffect ||
                   '这份存档已有进行中记录；资料只限制未接取的窗口，没有证明推进后已接任务会失败。'
                 : effect.effect,
-          };
-        });
+          },
+        ];
+      });
       let checkpointWarning = '';
       if (rule.checkpoint && step(rule.checkpoint.questId) === 1) {
         const c = rule.checkpoint;
@@ -929,13 +934,9 @@ function createFlowProjector({
           r.warning &&
           r.severity === 'reminder' &&
           !r.deadlineReached &&
-          // The current hunt already has an actionable counter. Keep the full
-          // guide searchable, without repeating its old pickup-only reminder.
           !(
+            r.adviceBeforeAccept &&
             r.activeRule &&
-            r.pickup?.action === r.warning &&
-            !r.recommendation &&
-            !r.choices?.length &&
             active.some(
               (task) => task.gameId === r.questId && task.steps.some((step) => step.targets?.counterGate),
             )
@@ -973,6 +974,7 @@ function createFlowProjector({
           }
         : null,
       changes,
+      publicQuestIds,
       coverage: {
         // This is the published world-index count; hidden pickup dialogs are
         // supplemental contracts, not new entries in the offline index.
@@ -996,6 +998,8 @@ function createFlowProjector({
       guide: projectedRules,
     };
     const projected = withLiveDialogue(result, dialogue, quests);
+    // A choice can be rendered separately from its flow snapshot.
+    projected.decisions = projected.decisions.map((decision) => ({ ...decision, publicQuestIds }));
     if (chapter && projected.changes[0]) {
       const next = relevantRules.find((r) => r.id === projected.changes[0].id);
       chapter.next = {
