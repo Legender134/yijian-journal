@@ -100,8 +100,8 @@ const launch = async (data, tray = false) => {
 };
 const nav = (win, id) => openMainPage(win, id);
 const close = async (win) => {
-  await win.locator('.drawer [data-action="close-overlay"]').first().click();
-  await win.locator('.drawer').waitFor({ state: 'detached' });
+  await win.locator('.drawer [data-action="close-overlay"], .modal [data-action="close-overlay"]').first().click();
+  await win.locator('.drawer, .modal').waitFor({ state: 'detached' });
 };
 const stateSummary = (win) =>
   win.evaluate(async () => {
@@ -886,27 +886,40 @@ async function referenceAndPolling() {
     // Native and backup automation stay disabled; only an external synthetic file write changes data.
     await selectProgress(win, '1.sav');
     await win.locator('#recipe-quantity').fill('3');
-    await win.locator('.drawer-body').evaluate((e) => {
-      e.scrollTop = 180;
-    });
-    const recipeScroll = await win.locator('.drawer-body').evaluate((e) => e.scrollTop);
-    assert.ok(recipeScroll > 0);
-    assert.match(await win.locator('#recipe-materials').innerText(), /已有 10/);
-    fs.writeFileSync(path.join(source, '1.sav'), save(0, 4, 3662));
-    await win.waitForFunction(
-      () => document.querySelector('#recipe-materials')?.textContent.includes('已有 0'),
-      null,
-      { timeout: 16000 },
-    );
-    assert.equal(await progressValue(win), '1.sav');
-    assert.equal(await win.locator('#recipe-quantity').inputValue(), '3');
-    assert.ok((await win.locator('.drawer-body').evaluate((e) => e.scrollTop)) > 0);
-    check('recipe open drawer polls changed saved inventory without a synthetic event', {
-      beforeOwned: 10,
-      afterOwned: 0,
-      quantity: 3,
-      scrollBefore: recipeScroll,
-    });
+    const recipeWindow = await app.browserWindow(win);
+    const originalBounds = await recipeWindow.evaluate((w) => w.getBounds());
+    try {
+      await recipeWindow.evaluate((w) => w.setBounds({ ...w.getBounds(), height: 540 }));
+      for (const summary of await win.locator('.drawer-body details:not([open]) > summary').all()) {
+        const scrollable = await win.locator('.drawer-body').evaluate((e) => e.scrollHeight > e.clientHeight + 20);
+        if (scrollable) break;
+        await summary.click();
+      }
+      await win.locator('.drawer-body').evaluate((e) => {
+        e.scrollTop = 180;
+      });
+      const recipeScroll = await win.locator('.drawer-body').evaluate((e) => e.scrollTop);
+      assert.ok(recipeScroll > 0);
+      assert.match(await win.locator('#recipe-materials').innerText(), /已有 10/);
+      fs.writeFileSync(path.join(source, '1.sav'), save(0, 4, 3662));
+      await win.waitForFunction(
+        () => document.querySelector('#recipe-materials')?.textContent.includes('已有 0'),
+        null,
+        { timeout: 16000 },
+      );
+      assert.equal(await progressValue(win), '1.sav');
+      assert.equal(await win.locator('#recipe-quantity').inputValue(), '3');
+      assert.ok((await win.locator('.drawer-body').evaluate((e) => e.scrollTop)) > 0);
+      check('recipe open drawer polls changed saved inventory without a synthetic event', {
+        beforeOwned: 10,
+        afterOwned: 0,
+        quantity: 3,
+        scrollBefore: recipeScroll,
+      });
+    } finally {
+      await recipeWindow.evaluate((w, b) => w.setBounds(b), originalBounds).catch(() => {});
+      await recipeWindow.dispose().catch(() => {});
+    }
     await close(win);
 
     await chooseCodexKind(win, '人物');
@@ -2448,7 +2461,7 @@ async function importedReferences() {
     await selectProgress(win, '');
     assert.equal(await progressValue(win), '');
     await win.locator('.person-gifts > summary').click();
-    assert.match(await win.locator('.person-gifts > p').first().innerText(), /符合偏好的物品/);
+    assert.match(await win.locator('.person-gifts > p').first().innerText(), /偏好及特殊礼物/);
     assert.doesNotMatch(await win.locator('.person-gifts').innerText(), /仅列可用库存/);
     await close(win);
     // Shared Settings changed the profile itself; restore the pinned import fixture.

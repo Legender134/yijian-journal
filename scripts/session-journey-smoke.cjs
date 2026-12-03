@@ -138,9 +138,15 @@ async function expandUndo() {
     const a = firstPlan.actions.find((a) => a.sources.some((s) => s.type === 'user' && s.id === 'first'));
     const b = firstPlan.actions.find((a) => a.sources.some((s) => s.type === 'user' && s.id === 'second'));
     const q = firstPlan.actions.find((a) => a.questId === 'quest-14082');
-    for (const id of [a.id, b.id])
-      await page.locator('[data-journey-id="' + id + '"] [data-action="journey-itinerary-add"]').click();
+    for (const id of [a.id, b.id]) {
+      const card = page.locator('[data-journey-id="' + id + '"]');
+      if (await card.locator('details.journey-selection:not([open])').count())
+        await card.locator('details.journey-selection > summary').click();
+      await card.locator('[data-action="journey-itinerary-add"]').click();
+    }
     const questCard = page.locator('[data-journey-id="' + q.id + '"]');
+    if (await questCard.locator('details.journey-selection:not([open])').count())
+      await questCard.locator('details.journey-selection > summary').click();
     await questCard.locator('[data-action="journey-itinerary-add"]').click();
     await until(current, (p) => p.journey.itinerary.steps.length === 3, 'pending scene was not saved');
     assert.equal(
@@ -330,7 +336,10 @@ async function expandUndo() {
     if (await page.locator('[data-persist-detail="itinerary-queue"]:not([open])').count())
       await page.locator('[data-persist-detail="itinerary-queue"] > summary').click();
     const second = await current();
-    await page.locator('[data-action="journey-itinerary-add"]').first().click();
+    const firstCard = page.locator('.journey-action').first();
+    if (await firstCard.locator('details.journey-selection:not([open])').count())
+      await firstCard.locator('details.journey-selection > summary').click();
+    await firstCard.locator('[data-action="journey-itinerary-add"]').click();
     await page.locator('[data-itinerary] [data-action="journey-itinerary-status"][data-id="active"]').click();
     const secondChoice = (await current()).journey.itinerary.steps[0].actionId;
     await page.evaluate(async (id) => {

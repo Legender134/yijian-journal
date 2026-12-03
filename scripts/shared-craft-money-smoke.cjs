@@ -267,10 +267,11 @@ async function openPriority() {
     await page.locator('[role="dialog"]').waitFor({ state: 'detached' });
     await calculate('1.sav');
     assert.match(await page.locator('.craft-result-card').innerText(), /重做预览未纳入共同预算/);
-    assert.match(
-      await page.locator('.craft-result-card [data-shared-craft-money]').innerText(),
-      /预计需 572 文/,
-    );
+    const sharedMoney = page.locator('.craft-result-card [data-shared-craft-money]');
+    assert.match(await sharedMoney.innerText(), /共同制作费 572 文/);
+    if (await sharedMoney.evaluate((el) => el.tagName === 'DETAILS' && !el.open))
+      await sharedMoney.locator(':scope > summary').click();
+    assert.match(await sharedMoney.innerText(), /预计需 572 文/);
     assert.equal((await api('companionSnapshot')).materialsCompleted, true);
     checks.push('完成所选计划后真实共同费用仅剩572；单份若重做预览保留且未复活为共同需求');
     for (const [name, bytes] of files) assert.deepEqual(fs.readFileSync(path.join(saves, name)), bytes);

@@ -179,7 +179,7 @@ async function shot(name) {
     await win.keyboard.press('Escape');
     await nav('library');
     await win.locator('#list-search').fill('卫霍');
-    await loaded('.entry-avatar .game-image');
+    await loaded('.entry-card .game-image');
     await win.keyboard.press('Control+k');
     await win.locator('#global-search').fill('卫霍');
     await loaded('.search-result .game-image');

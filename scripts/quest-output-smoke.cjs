@@ -157,6 +157,8 @@ async function shot(name, target = page) {
       [otherAnchor, 'place-9'],
     ]) {
       const card = page.locator(`[data-journey-id="${id}"]`);
+      if (await card.locator('details.journey-selection:not([open])').count())
+        await card.locator('details.journey-selection > summary').click();
       await card.locator('[data-itinerary-place]').selectOption(placeId);
       await card.locator('[data-action="journey-itinerary-add"]').click();
     }

@@ -180,7 +180,10 @@ async function completeMain() {
     const journey = await api('journeyPlan');
     const action = journey.actions.find((x) => x.kind === 'craft' && x.ownerId === b);
     assert(action);
-    await page.locator(`[data-journey-id="${action.id}"] [data-action="journey-itinerary-add"]`).click();
+    const actionCard = page.locator(`[data-journey-id="${action.id}"]`);
+    if (await actionCard.locator('details.journey-selection:not([open])').count())
+      await actionCard.locator('details.journey-selection > summary').click();
+    await actionCard.locator('[data-action="journey-itinerary-add"]').click();
     await page.locator('[data-itinerary] [data-action="journey-itinerary-status"][data-id="active"]').click();
     const original = await current(),
       before = await api('refresh');
@@ -229,7 +232,7 @@ async function completeMain() {
       document.querySelector('[data-itinerary-step]')?.textContent.includes('个人已完成'),
     );
     await companion.waitForFunction(() =>
-      document.querySelector('[data-companion-itinerary]')?.textContent.includes('本次已无待处理项'),
+      document.querySelector('[data-companion-itinerary]')?.textContent.includes('本次安排已处理完'),
     );
     await companion.screenshot({ path: resolveContainedPath(base, results, 'craft-completion-compact.png') });
     await completedTracking('completed');
