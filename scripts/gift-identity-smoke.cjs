@@ -264,32 +264,39 @@ async function expand(selector) {
     await page.bringToFront();
     checks.push('随行赠礼摘要使用精确人物、品质物品与地点入口，悬停及详情地图可直接查看');
 
-    await app.evaluate(({ ipcMain }) => {
-      const channel = 'journal:save-details',
-        original = ipcMain._invokeHandlers.get(channel);
-      globalThis.deferGiftRead = true;
-      ipcMain.removeHandler(channel);
-      ipcMain.handle(channel, async (...args) => {
-        const defer = globalThis.deferGiftRead;
-        globalThis.deferGiftRead = false;
+    await app.evaluate(() => {
+      let defer = true;
+      const { promise, resolve } = Promise.withResolvers();
+      const gate = { held: false, release: resolve };
+      globalThis.giftReadGate = gate;
+      globalThis.__yijianTestIpc.wrap('journal:save-details', async (original, ...args) => {
+        const hold = defer;
+        defer = false;
         const result = await original(...args);
-        if (defer)
-          await new Promise((resolve) => {
-            globalThis.releaseGiftRead = resolve;
-          });
+        if (hold) {
+          gate.held = true;
+          await promise;
+        }
         return result;
       });
     });
-    await editGift();
-    await app.evaluate(async () => {
-      const deadline = Date.now() + 10000;
-      while (!globalThis.releaseGiftRead && Date.now() < deadline)
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      if (!globalThis.releaseGiftRead) throw Error('Delayed synthetic read was not reached');
-    });
-    await page.locator('#journey-item-selection [data-action="database-detail"]').click();
-    await page.locator('.drawer h1').filter({ hasText: '纯钢剑' }).waitFor();
-    await app.evaluate(() => globalThis.releaseGiftRead());
+    try {
+      await editGift();
+      await app.evaluate(async () => {
+        const deadline = Date.now() + 10000;
+        while (!globalThis.giftReadGate.held && Date.now() < deadline)
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        if (!globalThis.giftReadGate.held) throw Error('Delayed synthetic read was not reached');
+      });
+      await page.locator('#journey-item-selection [data-action="database-detail"]').click();
+      await page.locator('.drawer h1').filter({ hasText: '纯钢剑' }).waitFor();
+    } finally {
+      await app.evaluate(() => {
+        globalThis.giftReadGate.release();
+        globalThis.__yijianTestIpc.restore('journal:save-details');
+        delete globalThis.giftReadGate;
+      });
+    }
     await page.evaluate(() => window.journal.bootstrap());
     await page.locator('[data-action="drawer-back"]').click();
     await page.waitForFunction(() => !document.querySelector('#journey-item-stock').disabled);
@@ -316,10 +323,10 @@ async function expand(selector) {
     await page.locator('#journey-item-search').fill('');
     await page.locator('#journey-item-quality').selectOption('all');
     const firstPage = await page.locator('#journey-item-options').innerText();
-    assert.match(firstPage, /1341 项 · 1\//);
+    assert.match(firstPage, /1340 项 · 1\//);
     assert((await page.locator('#journey-item option').count()) <= 14);
     await page.locator('[data-action="journey-gift-page"][data-id="item:2"]').click();
-    assert.match(await page.locator('#journey-item-options').innerText(), /1341 项 · 2\//);
+    assert.match(await page.locator('#journey-item-options').innerText(), /1340 项 · 2\//);
     assert.equal(await page.locator('#journey-item').inputValue(), 'item-1002');
     await page.locator('#journey-item-search').fill('纯钢剑');
     await page.locator('#journey-item-quality').selectOption('白');

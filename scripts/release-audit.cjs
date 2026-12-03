@@ -4,6 +4,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
+const { writeFileAtomic } = require('./lib/build-output.cjs');
+const {
+  EXPECTED_PACKAGE_JSON_KEYS, ROOT_COPIED_DOCS, isAllowedPackagePath, collectExpectedSourceFiles,
+} = require('./lib/release-manifest.cjs');
 const base = path.resolve(__dirname, '..');
 const metadata = require('../package.json');
 const hash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -53,57 +57,104 @@ function auditNative(read) {
     buildScriptSha256: native.buildScriptSha256,
   };
 }
-function audit(folder, { writeManifest = true } = {}) {
-  if (!folder) throw Error('A packaged application folder is required');
-  const asar = createRequire(require.resolve('@electron/packager'))('@electron/asar');
-  const archive = path.join(path.resolve(folder), 'resources', 'app.asar');
+function auditPackageFiles(asar, archive, sourceRoot) {
   const files = asar.listPackage(archive).map((name) => name.replace(/\\/g, '/').replace(/^\//, ''));
   const packagedFiles = {};
+  const missing = collectExpectedSourceFiles(sourceRoot);
   for (const name of files) {
-    if (
-      !['src', 'README.md', 'package.json', '使用说明.txt', 'LICENSE', 'THIRD_PARTY_NOTICES.md'].includes(
-        name,
-      ) &&
-      !name.startsWith('src/')
-    )
-      throw Error(`Unexpected packaged file: ${name}`);
-    if (!fs.statSync(path.join(base, name)).isFile()) continue;
-    const embedded = asar.extractFile(archive, name.split('/').join(path.sep));
+    if (!isAllowedPackagePath(name)) throw Error(`Unexpected packaged file: ${name}`);
+    const member = name.split('/').join(path.sep);
+    const entry = asar.statFile(archive, member, false);
+    if ('link' in entry) throw Error(`Unexpected packaged symlink: ${name}`);
+    if ('files' in entry) {
+      assert.ok(fs.lstatSync(path.join(sourceRoot, name)).isDirectory(), 'Unexpected packaged directory: ' + name);
+      continue;
+    }
+    if (!missing.delete(name)) throw Error(`Unexpected packaged file: ${name}`);
+    const embedded = asar.extractFile(archive, member);
     packagedFiles[name] = hash(embedded);
+    const source = fs.readFileSync(path.join(sourceRoot, name));
     if (name === 'package.json') {
-      // Packager deliberately removes scripts, private and devDependencies.
-      const packed = JSON.parse(embedded);
-      for (const field of ['name', 'productName', 'version', 'description', 'main', 'license'])
-        assert.equal(packed[field], metadata[field], `Packaged metadata mismatch: ${field}`);
-      assert.deepEqual(
-        Object.keys(packed).sort(),
-        [
-          'name',
-          'productName',
-          'version',
-          'description',
-          'main',
-          'license',
-          'author',
-          'repository',
-          'homepage',
-          'bugs',
-          'engines',
-        ].sort(),
-      );
-    } else if (packagedFiles[name] !== hash(fs.readFileSync(path.join(base, name)))) {
+      // Packager strips development-only fields. The published fields must retain their source values.
+      const original = JSON.parse(source);
+      const expected = Object.fromEntries(EXPECTED_PACKAGE_JSON_KEYS.map((key) => [key, original[key]]));
+      assert.deepEqual(JSON.parse(embedded), expected, 'Packaged metadata mismatch');
+    } else if (packagedFiles[name] !== hash(source)) {
       throw Error(`Packaged file differs from source: ${name}`);
     }
   }
-  function verifySourceContents(dir, prefix = 'src') {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const name = prefix + '/' + entry.name;
-      assert.equal(entry.isSymbolicLink(), false, 'Source may not contain packaged symlinks: ' + name);
-      if (entry.isDirectory()) verifySourceContents(path.join(dir, entry.name), name);
-      else assert.ok(packagedFiles[name], 'Source file omitted from package: ' + name);
+  if (missing.size) throw Error('Source files omitted from package: ' + [...missing].join(', '));
+  return packagedFiles;
+}
+const manifestName = 'release-manifest.json';
+
+function collectDistributionFiles(folder) {
+  const files = new Map();
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  function visit(relative) {
+    const file = path.join(folder, relative);
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink()) throw Error('Distribution contains a link: ' + file);
+    if (relative === manifestName && stat.isFile()) return;
+    if (stat.isDirectory() && relative !== manifestName) {
+      for (const entry of fs.readdirSync(file)) visit(relative ? relative + '/' + entry : entry);
+      return;
+    }
+    if (!stat.isFile()) throw Error('Invalid distribution entry: ' + file);
+    const digest = crypto.createHash('sha256');
+    const fd = fs.openSync(file, 'r');
+    try {
+      let size;
+      while ((size = fs.readSync(fd, buffer, 0, buffer.length, null)) > 0)
+        digest.update(buffer.subarray(0, size));
+    } finally {
+      fs.closeSync(fd);
+    }
+    files.set(relative, digest.digest('hex'));
+  }
+  visit('');
+  return Object.fromEntries(files);
+}
+
+function readDistributionManifest(folder, required = false) {
+  const file = path.join(folder, manifestName);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat) {
+    if (!stat.isFile()) throw Error('Invalid release manifest file: ' + file);
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (Object.hasOwn(manifest, 'distributionFiles')) {
+      const files = manifest.distributionFiles;
+      if (!files || typeof files !== 'object' || Array.isArray(files)) throw Error('Invalid distributionFiles');
+      return manifest;
     }
   }
-  verifySourceContents(path.join(base, 'src'));
+  if (required) throw Error('Package again to generate release-manifest.json with distributionFiles');
+  return null;
+}
+
+function assertDistributionFiles(expected, actual) {
+  for (const [name, digest] of Object.entries(actual)) {
+    if (!Object.hasOwn(expected, name)) throw Error('Unexpected distribution file: ' + name);
+    if (expected[name] !== digest) throw Error('Changed distribution file: ' + name);
+  }
+  for (const name of Object.keys(expected))
+    if (!Object.hasOwn(actual, name)) throw Error('Missing distribution file: ' + name);
+}
+
+function audit(folder, { writeManifest = true, requireDistribution = false } = {}) {
+  if (!folder) throw Error('A packaged application folder is required');
+  const distributionFiles = collectDistributionFiles(folder);
+  if (!writeManifest) {
+    const recorded = readDistributionManifest(folder, requireDistribution);
+    if (recorded) {
+      assertDistributionFiles(recorded.distributionFiles, distributionFiles);
+      assert.equal(recorded.archiveSha256, distributionFiles['resources/app.asar'], 'Manifest archiveSha256');
+      assert.equal(recorded.helperSha256, distributionFiles['resources/YijianWindow.exe'], 'Manifest helperSha256');
+    }
+  }
+  const asar = createRequire(require.resolve('@electron/packager'))('@electron/asar');
+  const archive = path.join(path.resolve(folder), 'resources', 'app.asar');
+  const packagedFiles = auditPackageFiles(asar, archive, base);
   assert.equal(
     hash(fs.readFileSync(path.join(base, 'scripts/build-unicode-native.cjs'))),
     JSON.parse(fs.readFileSync(path.join(base, 'src/game-bridge/provenance.json'))).nativeIO
@@ -111,8 +162,9 @@ function audit(folder, { writeManifest = true } = {}) {
     'Native build script pin',
   );
   const nativeIO = auditNative((name) => asar.extractFile(archive, name.split('/').join(path.sep)));
-  assert.equal(hash(fs.readFileSync(path.join(folder, '使用说明.txt'))), packagedFiles['使用说明.txt']);
-  const helperSha256 = hash(fs.readFileSync(path.join(folder, 'resources', 'YijianWindow.exe')));
+  for (const name of ROOT_COPIED_DOCS)
+    assert.equal(hash(fs.readFileSync(path.join(folder, name))), packagedFiles[name], 'Root copy: ' + name);
+  const helperSha256 = distributionFiles['resources/YijianWindow.exe'];
   assert.equal(
     helperSha256,
     hash(fs.readFileSync(path.join(base, '.build', 'YijianWindow.exe'))),
@@ -125,13 +177,14 @@ function audit(folder, { writeManifest = true } = {}) {
     auditedAt: new Date().toISOString(),
     electron: require('electron/package.json').version,
     gameDataBuild: require('../src/data/game-index.json').build,
-    archiveSha256: hash(fs.readFileSync(archive)),
+    archiveSha256: distributionFiles['resources/app.asar'],
     helperSha256,
     nativeIO,
     packagedFiles,
+    distributionFiles,
   };
   if (writeManifest)
-    fs.writeFileSync(path.join(folder, 'release-manifest.json'), JSON.stringify(manifest, null, 2));
+    writeFileAtomic(path.join(folder, manifestName), JSON.stringify(manifest, null, 2));
   return manifest;
 }
 if (require.main === module) {
@@ -144,4 +197,4 @@ if (require.main === module) {
     result.archiveSha256,
   );
 }
-module.exports = { audit, auditNative };
+module.exports = { audit, auditNative, auditPackageFiles, collectDistributionFiles, readDistributionManifest, assertDistributionFiles };

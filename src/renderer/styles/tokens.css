@@ -1,0 +1,20 @@
+@font-face {
+  font-family: JournalSerif;
+  src: local('STKaiti'), local('KaiTi'), local('Noto Serif SC');
+}
+:root {
+  --paper: #f5f3ec;
+  --card: #fffef9;
+  --ink: #223c36;
+  --text: #273b36;
+  --muted: #677268;
+  --line: #e3e4d9;
+  --green: #456b53;
+  --green-soft: #e7eddf;
+  --gold: #b8955c;
+  --orange: #8b502e;
+  --orange-soft: #f5e9dd;
+  --red: #a64d3f;
+  --shadow: 0 12px 42px #263d3210;
+  --serif: JournalSerif, 'Microsoft YaHei', serif;
+}

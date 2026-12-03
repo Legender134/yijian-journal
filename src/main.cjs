@@ -30,7 +30,7 @@ const runtime = {
 };
 const gameCache = createGameProbe({ isTest });
 const rendererReady = new Set();
-const ipc = createIpcGuard(runtime, { ipcMain, BrowserWindow });
+const ipc = createIpcGuard(runtime, { ipcMain, BrowserWindow, isTest });
 const overview = createOverviewService(runtime, { app, isTest, gameCache, broadcast: ipc.broadcast });
 const protectionJob = createProtectionJob(runtime, ipc);
 const windows = createWindowManager(runtime, {

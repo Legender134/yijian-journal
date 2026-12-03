@@ -121,7 +121,7 @@ async function expectReceipt(receipt) {
       await page.locator('.layout').waitFor();
       await page.locator('.nav-btn[data-id="saves"]').click();
       await app.evaluate(
-        ({ dialog, ipcMain }, options) => {
+        ({ dialog }, options) => {
           if (process.env.YIJIAN_TEST_DATA !== options.dataRoot || process.env.TEMP !== options.temp)
             throw Error('Expected isolated test data and TEMP');
           globalThis.__exportTargetAllowed = Object.freeze(options.allowed);
@@ -132,10 +132,7 @@ async function expectReceipt(receipt) {
               throw Error('Unowned save-dialog target');
             return { canceled: false, filePath };
           };
-          const original = ipcMain._invokeHandlers.get('journal:protection-export');
-          if (typeof original !== 'function') throw Error('Product export IPC unavailable');
-          ipcMain.removeHandler('journal:protection-export');
-          ipcMain.handle('journal:protection-export', async (...args) => {
+          globalThis.__yijianTestIpc.wrap('journal:protection-export', async (original, ...args) => {
             const response = await original(...args);
             globalThis.__exportTargetResponses.push(response);
             return response;
@@ -143,65 +140,69 @@ async function expectReceipt(receipt) {
         },
         { dataRoot: m.dataRoot, temp, allowed: [file, renamed] },
       );
-      const failed = await clickExport(file);
-      assert.equal(failed.ok, false);
-      assert.equal(failed.code, 'PROTECTION_EXPORT_TARGET_EXISTS');
-      assert.match(failed.error, /目标已存在.*另选新文件名.*原文件已保留/);
-      assert.deepEqual(failed.exportResult, JSON.parse(fs.readFileSync(resultFile, 'utf8')));
-      let card = await expectReceipt(failed.exportResult);
-      const visible = await card.innerText();
-      assert.match(visible, /另选新文件名.*原文件已保留/);
-      assert.ok(visible.includes('目标已有文件已保留，未被覆盖'));
-      assert.doesNotMatch(visible, /异常副本或磁盘状态|完好的来源恢复|Protection file already exists|EEXIST/);
-      assert.equal(await card.locator('details').evaluate((node) => node.open), false);
-      assert.equal(hash(file), originalHash);
-      assert.equal(hash(path.join(m.source, '1.sav')), sourceHash);
-      const screenshots = {};
-      screenshots.failure = path.join(run, label + '-01-existing-target.png');
-      await page.evaluate(() =>
-        document.querySelector('[aria-label="最近一次完整导出"]')?.scrollIntoView({ block: 'center' }),
-      );
-      await page.screenshot({ path: screenshots.failure, fullPage: true });
-      await card.locator('details > summary').click();
-      assert.match(
-        await card.locator('details').innerText(),
-        /PROTECTION_EXPORT_TARGET_EXISTS[\s\S]*(already exists|EEXIST)/,
-      );
-      screenshots.diagnostic = path.join(run, label + '-02-expanded-diagnostic.png');
-      await page.screenshot({ path: screenshots.diagnostic, fullPage: true });
-      await card.locator('details > summary').click();
-      const succeeded = await clickExport(renamed);
-      assert.equal(succeeded.ok, true, succeeded.error);
-      assert.equal(succeeded.data.exportResult.status, 'success');
-      card = await expectReceipt(succeeded.data.exportResult);
-      assert.ok((await card.innerText()).includes('最近一次完整导出已完成'));
-      assert.deepEqual(succeeded.data.exportResult, JSON.parse(fs.readFileSync(resultFile, 'utf8')));
-      const preview = await complete.previewComplete({ archives: m.archives, file: renamed });
-      assert.equal(preview.historicalArchives, history ? 1 : 0);
-      assert.equal(hash(file), originalHash);
-      assert.equal(hash(path.join(m.source, '1.sav')), sourceHash);
-      screenshots.success = path.join(run, label + '-03-new-name-success.png');
-      await page.evaluate(() =>
-        document.querySelector('[aria-label="最近一次完整导出"]')?.scrollIntoView({ block: 'center' }),
-      );
-      await page.screenshot({ path: screenshots.success, fullPage: true });
-      scenarios.push({
-        label,
-        dataRoot: m.dataRoot,
-        resultFile,
-        existingFile: file,
-        renamed,
-        originalHash,
-        afterHash: hash(file),
-        sourceHash,
-        failure: failed,
-        success: succeeded,
-        screenshots,
-      });
-      checks.push(
-        label +
-          ': real IPC rejects overwrite, gives Chinese filename advice with collapsed raw diagnostic, preserves both SHA-256 values, then succeeds with a new name',
-      );
+      try {
+        const failed = await clickExport(file);
+        assert.equal(failed.ok, false);
+        assert.equal(failed.code, 'PROTECTION_EXPORT_TARGET_EXISTS');
+        assert.match(failed.error, /目标已存在.*另选新文件名.*原文件已保留/);
+        assert.deepEqual(failed.exportResult, JSON.parse(fs.readFileSync(resultFile, 'utf8')));
+        let card = await expectReceipt(failed.exportResult);
+        const visible = await card.innerText();
+        assert.match(visible, /另选新文件名.*原文件已保留/);
+        assert.ok(visible.includes('目标已有文件已保留，未被覆盖'));
+        assert.doesNotMatch(visible, /异常副本或磁盘状态|完好的来源恢复|Protection file already exists|EEXIST/);
+        assert.equal(await card.locator('details').evaluate((node) => node.open), false);
+        assert.equal(hash(file), originalHash);
+        assert.equal(hash(path.join(m.source, '1.sav')), sourceHash);
+        const screenshots = {};
+        screenshots.failure = path.join(run, label + '-01-existing-target.png');
+        await page.evaluate(() =>
+          document.querySelector('[aria-label="最近一次完整导出"]')?.scrollIntoView({ block: 'center' }),
+        );
+        await page.screenshot({ path: screenshots.failure, fullPage: true });
+        await card.locator('details > summary').click();
+        assert.match(
+          await card.locator('details').innerText(),
+          /PROTECTION_EXPORT_TARGET_EXISTS[\s\S]*(already exists|EEXIST)/,
+        );
+        screenshots.diagnostic = path.join(run, label + '-02-expanded-diagnostic.png');
+        await page.screenshot({ path: screenshots.diagnostic, fullPage: true });
+        await card.locator('details > summary').click();
+        const succeeded = await clickExport(renamed);
+        assert.equal(succeeded.ok, true, succeeded.error);
+        assert.equal(succeeded.data.exportResult.status, 'success');
+        card = await expectReceipt(succeeded.data.exportResult);
+        assert.ok((await card.innerText()).includes('最近一次完整导出已完成'));
+        assert.deepEqual(succeeded.data.exportResult, JSON.parse(fs.readFileSync(resultFile, 'utf8')));
+        const preview = await complete.previewComplete({ archives: m.archives, file: renamed });
+        assert.equal(preview.historicalArchives, history ? 1 : 0);
+        assert.equal(hash(file), originalHash);
+        assert.equal(hash(path.join(m.source, '1.sav')), sourceHash);
+        screenshots.success = path.join(run, label + '-03-new-name-success.png');
+        await page.evaluate(() =>
+          document.querySelector('[aria-label="最近一次完整导出"]')?.scrollIntoView({ block: 'center' }),
+        );
+        await page.screenshot({ path: screenshots.success, fullPage: true });
+        scenarios.push({
+          label,
+          dataRoot: m.dataRoot,
+          resultFile,
+          existingFile: file,
+          renamed,
+          originalHash,
+          afterHash: hash(file),
+          sourceHash,
+          failure: failed,
+          success: succeeded,
+          screenshots,
+        });
+        checks.push(
+          label +
+            ': real IPC rejects overwrite, gives Chinese filename advice with collapsed raw diagnostic, preserves both SHA-256 values, then succeeds with a new name',
+        );
+      } finally {
+        await app.evaluate(() => globalThis.__yijianTestIpc.restore('journal:protection-export'));
+      }
       await quit();
     }
     assert.deepEqual(errors, []);

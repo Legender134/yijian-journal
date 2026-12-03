@@ -45,4 +45,6 @@ module.exports = Object.freeze([
   'scripts/startup-recovery-new-smoke.cjs',
   'scripts/volume-smoke.cjs',
   'scripts/backup-care-smoke.cjs',
+  'scripts/task-completion-smoke.cjs',
+  'scripts/window-helper-smoke.cjs',
 ]);

@@ -166,18 +166,20 @@ test('the packaged runner strips shell group filters from the actual spawned job
   const app = path.join(dir, 'dist', 'v1.0.0', '逸剑手札-win32-x64');
   fs.mkdirSync(app, { recursive: true });
   fs.writeFileSync(path.join(app, '逸剑手札.exe'), 'inert fixture');
-  fs.writeFileSync(path.join(app, 'release-manifest.json'), '{"archiveSha256":"synthetic"}');
+  fs.writeFileSync(path.join(app, 'release-manifest.json'), '{"archiveSha256":"synthetic","helperSha256":"helper"}');
   fs.writeFileSync(path.join(dir, 'scripts', 'regression-jobs.cjs'), "module.exports = ['probe.cjs'];");
   fs.writeFileSync(path.join(dir, 'probe.cjs'), [
     "const assert = require('node:assert/strict');",
     "assert.equal(process.env.PHASE1_CONTROL, 'inherited');",
     'assert.equal(process.env.YIJIAN_EXECUTABLE, ' + JSON.stringify(path.join(app, '逸剑手札.exe')) + ');',
-    "const filters = ['YIJIAN_REVIEW_ONLY', 'YIJIAN_VOLUME_ONLY'];",
+    "const filters = ['YIJIAN_REVIEW_ONLY', 'YIJIAN_VOLUME_ONLY', 'YIJIAN_TEST_HIDDEN', 'ELECTRON_RUN_AS_NODE', 'YIJIAN_TEST_UPDATES'];",
     'assert(!Object.keys(process.env).some(key => filters.includes(key.toUpperCase())));',
   ].join('\n'));
   for (const filters of [
-    { YIJIAN_REVIEW_ONLY: 'subset', YIJIAN_VOLUME_ONLY: 'capacity' },
-    { yijian_review_only: 'subset', yijian_volume_only: 'generation' },
+    { YIJIAN_REVIEW_ONLY: 'subset', YIJIAN_VOLUME_ONLY: 'capacity', YIJIAN_TEST_HIDDEN: '1',
+      ELECTRON_RUN_AS_NODE: '1', YIJIAN_TEST_UPDATES: '1' },
+    { yijian_review_only: 'subset', yijian_volume_only: 'generation', yijian_test_hidden: '1',
+      electron_run_as_node: '1', yijian_test_updates: '1' },
   ]) {
     execFileSync(process.execPath, [runner], {
       cwd: dir,
@@ -187,6 +189,8 @@ test('the packaged runner strips shell group filters from the actual spawned job
   }
   const report = JSON.parse(fs.readFileSync(path.join(dir, 'test-results/packaged-regression-1.0.0.json')));
   assert.equal(report.passed, true);
+  assert.equal(report.helperSha256, 'helper');
+  assert.equal(report.concurrency, 1);
   assert.deepEqual(report.jobs.map(({ script, exitCode }) => [script, exitCode]), [['probe.cjs', 0]]);
   const file = path.join(dir, 'test-results/packaged-regression-1.0.0.json');
   assert.equal(report.jobs[0].coverage, 'all-groups');
@@ -338,8 +342,13 @@ test('both release export fixtures create a sibling exports directory usable by 
 
 test('packaged smoke jobs resolve default result and fixture paths inside the checkout', () => {
   const jobs = require('../scripts/regression-jobs.cjs');
-  for (const script of [...jobs, 'scripts/audit-viewport.cjs', 'scripts/crash-boundaries.cjs',
-    'scripts/lifecycle.cjs', 'scripts/packaged-regression.cjs', 'scripts/window-helper-smoke.cjs']) {
+  for (const name of ['task-completion-smoke', 'window-helper-smoke']) {
+    const script = 'scripts/' + name + '.cjs';
+    assert.ok(jobs.includes(script), script);
+    assert.match(fs.readFileSync(path.join(repo, script), 'utf8'), /process\.env\.YIJIAN_EXECUTABLE/);
+  }
+  for (const script of [...jobs, 'scripts/crash-boundaries.cjs', 'scripts/lifecycle.cjs',
+    'scripts/packaged-regression.cjs']) {
     const source = fs.readFileSync(path.join(repo, script), 'utf8');
     assert.doesNotMatch(source, /path\.join\(\s*base,\s*['"](?:test-results|\.test-data)(?:\/|['"])/, script);
     assert.doesNotMatch(source, /fs\.mkdirSync\(path\.join\(base, name\)/, script);

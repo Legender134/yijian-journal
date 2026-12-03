@@ -3,6 +3,7 @@
 // Extraction inputs stay in .downloads and are never bundled wholesale.
 const fs = require('node:fs');
 const path = require('node:path');
+const { generatedAt, writeFileAtomic } = require('./lib/build-output.cjs');
 const base = path.resolve(__dirname, '..');
 const read = (name) =>
   JSON.parse(fs.readFileSync(path.join(base, '.downloads/game-json', `${name}-simple.json`), 'utf8'));
@@ -274,7 +275,7 @@ for (const r of recipes) {
 const data = {
   schema: 1,
   build: '21798996',
-  generatedAt: new Date().toISOString(),
+  generatedAt: generatedAt(),
   source: '本机已安装的《逸剑风云决》游戏资料表',
   notice:
     '本机游戏资料的只读索引，含可能未在当前周目开放的内容。数值与配方以游戏内实际界面为准；不同版本可能有差异。',
@@ -284,7 +285,7 @@ const data = {
   merchants,
   entries: [...items, ...skills, ...people, ...recipes],
 };
-fs.writeFileSync(path.join(base, 'src/data/game-index.json'), JSON.stringify(data));
+writeFileAtomic(path.join(base, 'src/data/game-index.json'), JSON.stringify(data));
 console.log({
   maps: Object.keys(maps).length,
   npcNames: Object.keys(npcNames).length,
