@@ -76,7 +76,7 @@ function companionSnapshot(state, catalog, reference, error = '', dialogue = nul
     hints.push({
       type: 'flow-warning',
       id: warning.questId ? `quest-${warning.questId}` : null,
-      title: warning.message,
+      title: warning.requireAffectedTasks && !warning.deadlineReached ? warning.compactWarning : warning.message,
       label: '推进前留意 · ' + warning.name,
     });
   }

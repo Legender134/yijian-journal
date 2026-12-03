@@ -21,9 +21,21 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     );
   }
   const button = (action, label, id, cls = 'text-btn') => act(action, text(label), cls, String(id ?? ''));
+  let publicQuestIds = null;
+  const withQuestLinks = (render) => (data, options) => {
+    const quests = currentIndex()?.world?.quests;
+    const knownIds = quests ? quests.map((quest) => quest.id) : data?.publicQuestIds;
+    const previous = publicQuestIds;
+    publicQuestIds = knownIds ? new Set(knownIds) : null;
+    try {
+      return render(data, options);
+    } finally {
+      publicQuestIds = previous;
+    }
+  };
   const questId = (value) => {
     const id = typeof value === 'number' ? `quest-${value}` : String(value ?? '');
-    return /^quest-\d+$/.test(id) ? id : '';
+    return /^quest-\d+$/.test(id) && (!publicQuestIds || publicQuestIds.has(id)) ? id : '';
   };
   const questButton = (value, label = '查看任务资料') => {
     const id = questId(value);
@@ -382,7 +394,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
         'task-materials',
       );
     return persist(
-      `<section class="flow-task-materials" data-flow-task-materials><h2>当前任务备料</h2>${flow?.available ? (compact && list(flow.sharedMaterials).length ? `<details data-persist-detail="task-shared-materials"><summary>共用材料 · 按合计量预留</summary>${sharedMaterialSummary(flow.sharedMaterials)}</details>` : sharedMaterialSummary(flow.sharedMaterials)) : ''}${body}${recommended.map((row) => `<article data-flow-rule="${text(row.id)}"><h3>${questButton(row.questId, row.name)}</h3>${compact ? `<p class="small">${text(row.recommendation.materialLabel)}</p>${compactMaterials(row.recommendation.materials, [], { scope: row.id })}` : choiceMaterials(row)}</article>`).join('')}</section>`,
+      `<section class="flow-task-materials" data-flow-task-materials><h2>当前任务备料</h2>${flow?.available ? (compact && list(flow.sharedMaterials).length ? `<details data-persist-detail="task-shared-materials"><summary>共用材料 · 按合计量预留</summary>${sharedMaterialSummary(flow.sharedMaterials)}</details>` : sharedMaterialSummary(flow.sharedMaterials)) : ''}${body}${recommended.map((row) => `<article data-flow-rule="${text(row.id)}"><h3>${questButton(row.questId, row.name) || text(row.name)}</h3>${compact ? `<p class="small">${text(row.recommendation.materialLabel)}</p>${compactMaterials(row.recommendation.materials, [], { scope: row.id })}` : choiceMaterials(row)}</article>`).join('')}</section>`,
       'task-materials',
     );
   }
@@ -586,7 +598,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     const currentTask = (task, primary = false) => {
       const next = task.steps?.[0];
       const unresolved = !next || next.nextAction === '下一步未识别，请查看游戏任务栏。';
-      return `<section class="flow-now flow-active${unresolved ? ' flow-step-unknown' : ''}"${primary ? ' data-flow-now' : ''} data-flow-quest="${text(task.id)}"><h3>${questButton(task.id, task.name)}${unresolved ? '<small class="flow-step-status">步骤待确认</small>' : ''}</h3>${unresolved ? '' : `<p class="flow-next-action">${stepAction(next)}</p>`}${taskChoiceChanges(task, flow)}${next ? compactStepTargets(next) + compactMaterials(next.materials, flow.sharedMaterials, { scope: `${task.id}-${next.id}`, instruction: next.nextAction }) : ''}<details class="flow-now-details" data-persist-detail="flow-now-${text(task.id)}-${text(next?.id)}"><summary>任务详情</summary>${next ? stepPeople(next) + stepPlaces(next) : ''}${activeTask(task, { summaryInLead: true, sharedMaterials: flow.sharedMaterials, choicesInLead: true, flow })}</details></section>`;
+      return `<section class="flow-now flow-active${unresolved ? ' flow-step-unknown' : ''}"${primary ? ' data-flow-now' : ''} data-flow-quest="${text(task.id)}"><h3>${questButton(task.id, task.name) || text(task.name)}${unresolved ? '<small class="flow-step-status">步骤待确认</small>' : ''}</h3>${unresolved ? '' : `<p class="flow-next-action">${stepAction(next)}</p>`}${taskChoiceChanges(task, flow)}${next ? compactStepTargets(next) + compactMaterials(next.materials, flow.sharedMaterials, { scope: `${task.id}-${next.id}`, instruction: next.baseAction ?? next.nextAction }) : ''}<details class="flow-now-details" data-persist-detail="flow-now-${text(task.id)}-${text(next?.id)}"><summary>任务详情</summary>${next ? stepPeople(next) + stepPlaces(next) : ''}${activeTask(task, { summaryInLead: true, sharedMaterials: flow.sharedMaterials, choicesInLead: true, flow })}</details></section>`;
     };
     const lead = first
       ? active
@@ -677,7 +689,7 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
     const separateAdvice = advice.filter((row) => !active.some((task) => belongsTo(row, task)));
     const activeCard = (task) => {
       const next = list(task.steps)[0];
-      return `<article class="flow-task flow-task-summary" data-flow-quest="${text(task.id)}"><div class="row between"><h3>${questButton(task.id, task.name)}</h3>${pill(task.kind === 'Primary' ? '主线' : '支线')}</div>${next ? `<p class="flow-next-action">${stepAction(next)}</p>` : ''}${taskChoiceChanges(task, flow)}${next ? `${compactStepTargets(next)}${compactMaterials(next.materials, flow.sharedMaterials, { scope: 'main-' + task.id, instruction: next.nextAction })}` : ''}<details data-persist-detail="main-task-${text(task.id)}"><summary>完整步骤</summary>${next ? stepPeople(next) + stepPlaces(next) : ''}${activeTask(task, { summaryInLead: true, sharedMaterials: flow.sharedMaterials, choicesInLead: true, flow })}</details>${adviceFor(
+      return `<article class="flow-task flow-task-summary" data-flow-quest="${text(task.id)}"><div class="row between"><h3>${questButton(task.id, task.name) || text(task.name)}</h3>${pill(task.kind === 'Primary' ? '主线' : '支线')}</div>${next ? `<p class="flow-next-action">${stepAction(next)}</p>` : ''}${taskChoiceChanges(task, flow)}${next ? `${compactStepTargets(next)}${compactMaterials(next.materials, flow.sharedMaterials, { scope: 'main-' + task.id, instruction: next.baseAction ?? next.nextAction })}` : ''}<details data-persist-detail="main-task-${text(task.id)}"><summary>完整步骤</summary>${next ? stepPeople(next) + stepPlaces(next) : ''}${activeTask(task, { summaryInLead: true, sharedMaterials: flow.sharedMaterials, choicesInLead: true, flow })}</details>${adviceFor(
         task,
       )
         .map((row) => compactAdvice(row, true))
@@ -721,5 +733,10 @@ export function createFlowViews({ esc, act, icon, pill, when, richText = esc, in
       'panel',
     );
   }
-  return { panel, taskMaterials, choice: decision, stateNotice };
+  return {
+    panel: withQuestLinks(panel),
+    taskMaterials: withQuestLinks(taskMaterials),
+    choice: withQuestLinks(decision),
+    stateNotice,
+  };
 }

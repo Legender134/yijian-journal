@@ -233,16 +233,17 @@ function createNpcProgressProjector({ world, game, itemStats = {}, contracts = {
       if (kind === 'Compare')
         checks.push(...evaluate(contracts.people?.[person.gameId]?.compareRequirements));
       const threshold = contracts.friendlyLimits?.[kind];
-      if (kind === 'Compare' && contracts.compare?.basis === 'raw') {
+      if (kind === 'Compare' && (!Number.isFinite(threshold) || !Number.isFinite(friendship.raw))) {
+        checks.push({ status: 'unknown', text: '比武好感门槛待确认' });
+      } else if (kind === 'Compare' && contracts.compare?.basis === 'raw') {
         checks.push({
           status: friendship.raw >= threshold ? 'met' : 'unmet',
           showWhenMet: true,
           text: `比武好感 ${threshold}（当前 ${friendship.raw}）`,
         });
-        checks.push(vigorCheck(contracts.compare.vigor, contracts.compare.talentVigor));
       } else checks.push(...affinityChecks(friendship, threshold));
-      if (kind === 'Compare' && !Number.isFinite(threshold))
-        checks.push({ status: 'unknown', text: '比武好感门槛待确认' });
+      if (kind === 'Compare')
+        checks.push(vigorCheck(contracts.compare?.vigor ?? 10, contracts.compare?.talentVigor ?? 5));
       if (
         kind === 'Gift' &&
         friendship.cap !== null &&
