@@ -294,30 +294,15 @@ test('material processing and shared ledgers keep exact catalogue links without 
     html,
     /计划产物 · 先完成 <button data-action="database-detail" data-id="fusion-9500">铁锭<\/button>/,
   );
-  const fs = require('node:fs'),
-    vm = require('node:vm');
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const context = {
-    act,
-    esc: helpers.esc,
-    gameIndex: { ...index, world: { quests: [] } },
-    gameViews: { byId: (data, id) => data.entries.find((entry) => entry.id === id) },
-    profile: () => ({ allocations: [{ questId: 'quest-synthetic', items: { 10205: 2 } }] }),
-    materialBudgetContext: () => ({ summary: null }),
-    resourcePriorityViews: { entry: () => '' },
-    craftMoneyNotice: () => '',
-  };
-  vm.createContext(context);
-  vm.runInContext(
-    source.slice(
-      source.indexOf('function allocationLedger()'),
-      source.indexOf('function renderResourcePriorityDialog()'),
-    ) +
-      source.slice(
-        source.indexOf('function craftBudgetLedger(summary)'),
-        source.indexOf('function invalidateMaterials()'),
-      ),
-    context,
+  const { createPageViewsController } = await import('../src/renderer/controllers/page-views.js');
+  const context = createPageViewsController(
+    { materialView: {}, environment: {}, gameIndex: { ...index, world: { quests: [] } } },
+    {
+      act,
+      gameViews: { byId: (data, id) => data.entries.find((entry) => entry.id === id) },
+      profile: () => ({ allocations: [{ questId: 'quest-synthetic', items: { 10205: 2 } }] }),
+      resourcePriorityViews: { entry: () => '' },
+    },
   );
   assert.match(context.allocationLedger(), /data-id="item-10205">煤炭<\/button>/);
   const summary = {

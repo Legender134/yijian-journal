@@ -1,14 +1,11 @@
 'use strict';
 const test = require('node:test'),
-  assert = require('node:assert/strict'),
-  fs = require('node:fs'),
-  path = require('node:path'),
-  vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-const code = source.slice(
-  source.indexOf('function compactPage()'),
-  source.indexOf('async function showEntityChoice('),
-);
+  assert = require('node:assert/strict');
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 function render({ profile = {}, data = {}, undo = null } = {}) {
   const current = {
     id: 'synthetic',
@@ -19,35 +16,31 @@ function render({ profile = {}, data = {}, undo = null } = {}) {
     notes: '',
     ...profile,
   };
-  const context = {
-    route: 'home',
-    document: { body: { classList: { add: () => {}, toggle: () => {} } } },
-    companionMode: 'expanded',
-    headings: {},
-    companionData: data,
-    companionViews: {
-      frame: (html) => html,
-      actions: () => '<div>个人行动</div>',
-      materials: () => '<div>制作计划</div>',
+  const context = createRendererFixture(
+    {
+      compact: true,
+      environment: {},
+      catalog: { entries: [] },
+      companionData: data,
+      compactUndo: undo,
+      state: { settings: {} },
     },
-    healthAlert: () => '',
-    pending: () => [],
-    compactUndo: undo,
-    profile: () => current,
-    currentFlow: () => ({}),
-    flowViews: { panel: () => '<section data-flow-now>当前流程</section>' },
-    state: { settings: {} },
-    orderedGoals: () => current.goals,
-    goalDone: (g) => !!g.done,
-    esc: (v) => String(v ?? ''),
-    act: (a, l) => `<button data-action="${a}">${l}</button>`,
-    iconButton: () => '',
-    stageTitle: () => '初入江湖',
-    checkRow: () => '',
-  };
-  vm.createContext(context);
-  vm.runInContext(code + '\nthis.render=compactPage;', context);
-  return context.render();
+    {
+      doc: { body: { classList: { add: () => {}, toggle: () => {} } } },
+      companionViews: {
+        frame: (html) => html,
+        actions: () => '<div>个人行动</div>',
+        materials: () => '<div>制作计划</div>',
+      },
+      profile: () => current,
+      flowViews: { panel: () => '<section data-flow-now>当前流程</section>' },
+      orderedGoals: () => current.goals,
+      goalDone: (g) => !!g.done,
+      act: (a, l) => `<button data-action="${a}">${l}</button>`,
+      stageTitle: () => '初入江湖',
+    },
+  );
+  return context.compactPage();
 }
 test('a fresh companion keeps the current workflow and omits an empty personal-planning group', () => {
   for (const data of [{}, { nextActions: [{ id: 'automatic-current-task', kind: 'quest' }] }]) {

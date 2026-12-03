@@ -14,8 +14,12 @@ const repo = path.join(__dirname, '..');
 const { registerJournalHandlers } = require('../src/main/ipc-journal-handlers.cjs');
 const { registerProtectionHandlers } = require('../src/main/ipc-protection-handlers.cjs');
 const { registeredHandler } = require('./main-ipc-fixture.cjs');
-const renderer = fs.readFileSync(path.join(repo, 'src/renderer/app.js'), 'utf8').replace(/\r\n/g, '\n');
 const recovery = fs.readFileSync(path.join(repo, 'src/renderer/startup-recovery.js'), 'utf8');
+
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
 
 function fixture(t) {
   const parent = path.join(repo, '.test-data');
@@ -27,11 +31,6 @@ function fixture(t) {
 }
 function contents(dir) {
   return Object.fromEntries(fs.readdirSync(dir).map((name) => [name, fs.readFileSync(path.join(dir, name))]));
-}
-function section(source, start, end) {
-  const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
-  assert.ok(a >= 0 && b > a, start);
-  return source.slice(a, b);
 }
 function saveFixture(dir) {
   const source = path.join(dir, 'SaveGames');
@@ -438,46 +437,76 @@ test('a pre-import backup sync failure leaves the active journal and its revisio
 function draftEditor(t, kind) {
   const store = new Store(fixture(t), catalog);
   const profileId = store.get().activeProfileId;
-  const form = { dataset: { draftId: 'record', draftRevision: '0' } }, status = {};
-  const sent = [], started = Promise.withResolvers(), finish = Promise.withResolvers();
-  let input = 'A', pause = false;
+  const form = { dataset: { draftId: 'record', draftRevision: '0' } },
+    status = {};
+  const sent = [],
+    started = Promise.withResolvers(),
+    finish = Promise.withResolvers();
+  let input = 'A',
+    pause = false;
   const readDraft = () => ({
-    type: 'journal-draft-put', id: 'record', revision: Number(form.dataset.draftRevision), profileId,
-    title: input, body: '', localTime: '', tags: '', links: [], snapshotMode: 'none',
+    type: 'journal-draft-put',
+    id: 'record',
+    revision: Number(form.dataset.draftRevision),
+    profileId,
+    title: input,
+    body: '',
+    localTime: '',
+    tags: '',
+    links: [],
+    snapshotMode: 'none',
   });
   form.dataset.initial = JSON.stringify(readDraft());
-  const context = vm.createContext({
-    crypto, structuredClone, profile: () => store.get().profiles[0],
-    readIntentValues: () => ({ title: input, detail: '' }), intentTarget: () => null,
-    overlay: { querySelector: () => status },
-    document: { querySelector: (selector) => selector === '#journal-entry-form' ? form : status },
-    eventJournalViews: { readDraft }, clearTimeout() {}, setTimeout() {}, render() {},
-    mutationQueue: Promise.resolve(), planningIntentSignature: () => '',
-    async call(method, command) {
-      assert.equal(method, 'mutate');
-      if (command.type === 'barrier') { started.resolve(); await finish.promise; return store.get(); }
-      const title = kind === 'intent' ? command.values.title : command.title;
-      sent.push(title);
-      if (pause && title === 'B') { started.resolve(); await finish.promise; }
-      return store.mutate(structuredClone(command));
+  const context = createRendererFixture(
+    {},
+    {
+      crypto,
+      profile: () => store.get().profiles[0],
+      overlay: { querySelector: () => status },
+      doc: { querySelector: (selector) => (selector === '#journal-entry-form' ? form : status) },
+      eventJournalViews: { readDraft },
+      clearTimeout() {},
+      setTimeout() {},
+      render() {},
+      planningIntentSignature: () => '',
+      async call(method, command) {
+        assert.equal(method, 'mutate');
+        if (command.type === 'barrier') {
+          started.resolve();
+          await finish.promise;
+          return store.get();
+        }
+        const title = kind === 'intent' ? command.values.title : command.title;
+        sent.push(title);
+        if (pause && title === 'B') {
+          started.resolve();
+          await finish.promise;
+        }
+        return store.mutate(structuredClone(command));
+      },
     },
-  });
-  vm.runInContext(
-    section(renderer, 'const pendingJournalDrafts =', 'let intentDraftConfirmation') +
-    section(renderer, 'function intentEditor(kind', 'function activateIntentEditor(') +
-    section(renderer, 'function captureIntentEditor(', 'async function commitIntentEditor(') +
-    section(renderer, 'let journalDraftQueue', 'function availableJournalDrafts(') +
-    section(renderer, 'function mutation(', 'function captureNote(') +
-    "\nactiveIntentEditor = intentEditor('goal', '', {}, null, {isConnected: true});" +
-    '\nthis.captureIntent = (force) => captureIntentEditor(activeIntentEditor, force);',
-    context,
   );
-  const capture = kind === 'intent' ? context.captureIntent : context.captureJournalDraft;
+  const scope = {
+    isConnected: true,
+    querySelector: (selector) => (selector === '#goal-title' ? { value: input } : null),
+  };
+  context.runtime.activeIntentEditor = context.intentEditor('goal', '', {}, null, scope);
+  const captureIntent = (force) => context.captureIntentEditor(context.runtime.activeIntentEditor, force);
+  const capture = kind === 'intent' ? captureIntent : context.captureJournalDraft;
   return {
-    capture, flush: kind === 'intent' ? context.flushIntentDrafts : context.flushJournalDrafts,
+    capture,
+    flush: kind === 'intent' ? context.flushIntentDrafts : context.flushJournalDrafts,
     blockQueue: () => context.mutation({ type: 'barrier' }),
-    edit(value) { input = value; capture(); },
-    pause() { pause = true; }, started: started.promise, resume: finish.resolve, sent,
+    edit(value) {
+      input = value;
+      capture();
+    },
+    pause() {
+      pause = true;
+    },
+    started: started.promise,
+    resume: finish.resolve,
+    sent,
     disk() {
       const profile = new Store(store.dir, catalog).get().profiles[0];
       return kind === 'intent' ? profile.intentDrafts?.[0]?.values.title : profile.journalDrafts?.[0]?.title;
@@ -506,8 +535,9 @@ for (const kind of ['intent', 'journal']) {
   }
 }
 
-function windowBoundary(action, failAt, nodeOnly = false) {
-  const log = [], pendingNodeDrafts = new Map();
+function windowBoundary(action, failAt, nodeOnly = false, notes) {
+  const log = [],
+    pendingNodeDrafts = new Map();
   const capture = (kind) => () => {
     log.push('capture-' + kind);
     if (kind === 'node') pendingNodeDrafts.set('node', 'new text');
@@ -519,34 +549,44 @@ function windowBoundary(action, failAt, nodeOnly = false) {
     if (kind === failAt) throw Error(kind + ' failed');
     log.push('saved-' + kind);
   };
-  const context = vm.createContext({
-    action, pendingNodeDrafts, pendingIntentDrafts: new Map(), pendingJournalDrafts: new Map(),
-    drafts: new Map(nodeOnly ? [] : [['profile', 'note']]), quitIntent: false,
-    document: { querySelector: () => null }, captureNote() {},
-    captureNodeDraft: capture('node'), captureJournalDraft: capture('journal'), captureIntentDrafts: capture('intent'),
-    flushNodeDrafts: flush('node'), flushJournalDrafts: flush('journal'), flushIntentDrafts: flush('intent'),
-    saveNote: flush('note'), closeOverlay: () => log.push('closed-overlay'),
-    call: async (_, verb) => log.push(verb), toast: (message) => log.push(message),
-    modal: (title) => log.push(title), act: () => '', esc: (s) => s,
-    window: { addEventListener: (_, callback) => { context.unload = callback; } },
-  });
+  const context = createRendererFixture(
+    {
+      pendingNodeDrafts,
+      drafts: new Map(nodeOnly ? [] : [['profile', 'note']]),
+      ...notes?.state,
+    },
+    {
+      doc: { querySelector: () => null },
+      ...notes?.deps,
+      boundaryDrafts: {
+        captureNodeDraft: capture('node'),
+        captureJournalDraft: capture('journal'),
+        captureIntentDrafts: capture('intent'),
+        flushNodeDrafts: flush('node'),
+        flushJournalDrafts: flush('journal'),
+        flushIntentDrafts: flush('intent'),
+        ...(notes ? {} : { captureNote() {}, saveNote: flush('note') }),
+      },
+      closeOverlay: () => log.push('closed-overlay'),
+      call: async (_, verb) => log.push(verb),
+      toast: (message) => log.push(message),
+      modal: (title) => log.push(title),
+      act: () => '',
+    },
+  );
   async function run() {
     if (action === 'beforeunload') {
-      vm.runInContext(section(renderer, "window.addEventListener('beforeunload'", '\ntry {\n  const boot'), context);
-      const event = { preventDefault() { log.push('prevented'); } };
-      context.unload(event);
+      const event = {
+        preventDefault() {
+          log.push('prevented');
+        },
+      };
+      context.handleBeforeUnload(event);
       await new Promise(setImmediate);
       return;
     }
-    if (action === 'hide') {
-      const hide = section(renderer, "    if (action === 'hide')", "\n    closeOverlay();\n    route = 'saves';");
-      return vm.runInContext('(async () => {' + hide + '})()', context);
-    }
-    vm.runInContext(section(renderer, 'async function prepareQuit()', 'function captureNodeDraft()'), context);
-    const body = action === 'window-quit'
-      ? section(renderer, "    case 'window-quit':", "    case 'reading-scale-reset':")
-      : section(renderer, "    case 'window-close':", '\n  }\n}');
-    return vm.runInContext('(async () => { switch (action) {' + body + '} })()', context);
+    if (action === 'hide') return context.handleWindowHide();
+    return context.handle(action);
   }
   return { run, log, context };
 }
@@ -575,38 +615,236 @@ test('an uncaptured node alone blocks unload and a failed write leaves the editi
   await assert.rejects(close.run(), /intent failed/);
   assert.ok(!close.log.includes('close'));
 });
-test('historical profile names and modal titles are escaped once while trusted body markup is retained', () => {
-  const name = '<周目 & "故人">', escaped = '&lt;周目 &amp; &quot;故人&quot;&gt;';
+test('app.js wires real window beforeunload and IPC hide callbacks to flush unsaved notes', async () => {
+  const { pathToFileURL } = require('node:url');
+  const saved = [];
+  const winCalls = [];
+  const windowListeners = new Map();
+  const docListeners = new Map();
+  let actionCallback = null;
+  const noteEl = { id: 'note', dataset: { profileId: 'p1' }, value: '入口接线草稿' };
+  const dummyEl = {
+    innerHTML: '',
+    hidden: false,
+    classList: { add() {}, remove() {}, toggle() {} },
+    dataset: {},
+    style: {},
+    scrollTop: 0,
+    children: [],
+    querySelector: (sel) => (['.main', '.content', '.sidebar-nav'].includes(sel) ? dummyEl : null),
+    querySelectorAll: () => [],
+    contains: () => false,
+    addEventListener() {},
+    removeEventListener() {},
+    setAttribute() {},
+    removeAttribute() {},
+    appendChild() {},
+    append() {},
+    remove() {},
+    focus() {},
+  };
+  const fakeDoc = {
+    hidden: false,
+    activeElement: null,
+    body: { ...dummyEl, classList: { add() {}, remove() {}, toggle() {} } },
+    createElement: () => ({ ...dummyEl, classList: { add() {}, remove() {}, toggle() {} }, dataset: {}, style: {} }),
+    addEventListener(type, fn) {
+      docListeners.set(type, fn);
+    },
+    removeEventListener() {},
+    querySelector(sel) {
+      if (['#app', '#overlay', '#toasts', '.main', '.content'].includes(sel)) return dummyEl;
+      if (sel === '#note') return noteEl;
+      return null;
+    },
+    querySelectorAll: () => [],
+  };
+  const fakeWin = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener(type, fn) {
+      windowListeners.set(type, fn);
+    },
+    removeEventListener() {},
+    journal: {
+      bootstrap: async () => ({
+        ok: true,
+        data: {
+          catalog,
+          gameIndex: require('../src/core/game-data.cjs').encyclopedia(),
+          state: {
+            activeProfileId: 'p1',
+            profiles: [
+              {
+                id: 'p1',
+                name: '一',
+                stage: 0,
+                notes: '',
+                goals: [],
+                checks: {},
+                skips: {},
+                favorites: [],
+                craftList: [],
+                craftPlans: [],
+                journalEntries: [],
+                journalDrafts: [],
+                intentDrafts: [],
+              },
+            ],
+            settings: { savePath: '', readingScale: 100, autoBackup: false, spoilerMode: false },
+          },
+          environment: {
+            saves: { files: [] },
+            backups: [],
+            backupAnomalies: [],
+            backupCare: [],
+            activity: { events: [], drafts: {} },
+            timeline: { enabled: false, records: [] },
+            health: { protection: { label: '就绪', reason: '' }, backupCare: [], backupCareRecords: [] },
+            updates: { phase: 'idle' },
+            detected: [],
+            game: { installed: false, path: '' },
+            flow: { available: false, now: null, decisions: [], warnings: [], risks: [], advice: [], opportunities: [], tasks: [] },
+            journey: { actions: [], summary: {}, itinerary: { steps: [] }, filters: { places: [] } },
+            allocations: { groups: [], totals: {}, conflicts: [] },
+            goalProgress: { goals: [], items: [] },
+            journalRecovery: { isolated: false, needsSaveConfirmation: false },
+          },
+          version: '1.23.4',
+        },
+      }),
+      mutate: async (cmd) => {
+        saved.push(cmd);
+        return {
+          ok: true,
+          data: {
+            activeProfileId: 'p1',
+            profiles: [
+              {
+                id: 'p1',
+                name: '一',
+                stage: 0,
+                notes: cmd.value || '',
+                goals: [],
+                checks: {},
+                skips: {},
+                favorites: [],
+                craftList: [],
+                craftPlans: [],
+                journalEntries: [],
+                journalDrafts: [],
+                intentDrafts: [],
+              },
+            ],
+            settings: { savePath: '', readingScale: 100, autoBackup: false, spoilerMode: false },
+          },
+        };
+      },
+      window: async (verb) => {
+        winCalls.push(verb);
+        return { ok: true, data: true };
+      },
+      timelineRelease: async () => ({ ok: true, data: { released: false } }),
+      ready: async () => ({ ok: true, data: true }),
+      onState() {},
+      onEvent() {},
+      onQuitRequested() {},
+      onGuidance() {},
+      onAction(fn) {
+        actionCallback = fn;
+      },
+    },
+  };
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    location: globalThis.location,
+    CSS: globalThis.CSS,
+    MutationObserver: globalThis.MutationObserver,
+    setInterval: globalThis.setInterval,
+  };
+  try {
+    globalThis.window = fakeWin;
+    globalThis.document = fakeDoc;
+    globalThis.location = { search: '' };
+    globalThis.CSS = { escape: String };
+    globalThis.MutationObserver = class {
+      observe() {}
+      disconnect() {}
+    };
+    globalThis.setInterval = () => ({ unref() {} });
+    await import(pathToFileURL(path.join(__dirname, '../src/renderer/app.js')).href + '?entry-wiring=1');
+    const beforeUnload = windowListeners.get('beforeunload');
+    const onInput = docListeners.get('input');
+    assert.equal(typeof beforeUnload, 'function');
+    assert.equal(typeof onInput, 'function');
+    assert.equal(typeof actionCallback, 'function', dummyEl.innerHTML);
+    onInput({
+      target: { ...noteEl, hasAttribute: () => false, closest: () => null, matches: () => false },
+    });
+    let prevented = false;
+    beforeUnload({
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(saved.some((c) => c.type === 'note' && c.value === '入口接线草稿'));
+    assert.ok(winCalls.includes('close'));
+    noteEl.value = '隐藏前新草稿';
+    await actionCallback({ action: 'hide' });
+    assert.ok(saved.some((c) => c.type === 'note' && c.value === '隐藏前新草稿'));
+    assert.equal(winCalls.includes('main'), false);
+  } finally {
+    for (const [k, v] of Object.entries(previous)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  }
+});
+test('historical profile names and modal titles are escaped once while trusted body markup is retained', async () => {
+  const name = '<周目 & "故人">',
+    escaped = '&lt;周目 &amp; &quot;故人&quot;&gt;';
   let html;
-  const context = vm.createContext({
-    id: 'p|d', protectionView: { history: { journal: { profiles: [{ id: 'p', name, intentDrafts: [{ id: 'd' }] }] } } },
-    gameIndex: {}, intentTarget() {}, intentDraftViews: { detail: () => '<strong>内容</strong>' },
-    showOverlay: (value) => { html = value; }, act: () => '', iconButton: () => '',
-  });
-  vm.runInContext(section(renderer, 'const esc =', 'const profile =') +
-    section(renderer, 'function modal(', 'function stageModal('), context);
-  vm.runInContext("switch ('historical-intent-draft-open') {" +
-    section(renderer, "    case 'historical-intent-draft-open':", "    case 'intent-draft-copy':") + '}', context);
+  const context = createRendererFixture(
+    {
+      protectionView: {
+        history: { journal: { profiles: [{ id: 'p', name, intentDrafts: [{ id: 'd', kind: 'goal' }] }] } },
+      },
+      gameIndex: {},
+    },
+    {
+      intentDraftViews: { detail: () => '<strong>内容</strong>' },
+      showOverlay: (value) => {
+        html = value;
+      },
+      act: () => '',
+    },
+  );
+  await context.handle('historical-intent-draft-open', 'p|d');
   assert.ok(html.includes('<p>' + escaped + '</p><strong>内容</strong>'));
   context.modal(name, '', '', '');
   assert.ok(html.includes('<h2>' + escaped + '</h2>'));
   assert.ok(!html.includes(name));
 });
 test('the recipe-goal ledger button dispatches the existing navigation action to the goals page', async () => {
-  const context = vm.createContext({
-    esc: (s) => s, craftMoneyNotice: () => '',
-    act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,
-    detailRequest: 0, backupPreviewRequest: 0, protectionRequest: 0, overlay: {}, worldView: {},
-    defaultFollow: () => false, saveNote: async () => {}, navigationFocused: false, compact: false, render() {},
-  });
-  vm.runInContext(section(renderer, 'function craftBudgetLedger(', 'function invalidateMaterials('), context);
+  const context = createRendererFixture(
+    { worldView: {} },
+    {
+      act: (action, label, cls, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,
+      overlay: {},
+      defaultFollow: () => false,
+      saveNote: async () => {},
+      navigationFocused: false,
+      render() {},
+    },
+  );
   const html = context.craftBudgetLedger({ crafts: [{ id: '@recipe-goals', name: '目标', materials: [] }] });
   const button = html.match(/data-action="([^"]+)" data-id="([^"]+)">管理制作目标</);
   assert.ok(button);
-  [, context.action, context.id] = button;
-  await vm.runInContext('(async () => {switch (action) {' +
-    section(renderer, "    case 'navigate':", "    case 'journey-refresh':") + '}})()', context);
-  assert.equal(context.route, 'goals');
+  await context.handle(button[1], button[2]);
+  assert.equal(context.runtime.route, 'goals');
 });
 test('failed startup-recovery cancel unlocks the controls, shows the reason and accepts a retry', async () => {
   const elements = new Map();
@@ -986,29 +1224,44 @@ for (const kind of ['intent', 'journal']) {
 
 for (const action of ['window-close', 'hide']) {
   test(action + ' captures the visible profile and waits for the previous profile debounce', async () => {
-    const { run, context, log } = windowBoundary(action);
-    const writes = [], ready = Promise.withResolvers();
-    Object.assign(context, {
-      state: { profiles: [{ id: 'A', notes: '' }, { id: 'B', notes: '' }] },
-      drafts: new Map([['A', 'typed before switch']]), noteSaves: new Map(), noteVersions: new Map(),
-      pendingNoteClears: new Map(), noteTimer: 1, setTimeout() {}, clearTimeout() {},
-      profile: () => context.state.profiles[1],
-      document: { querySelector: (selector) => selector === '#note'
-        ? { dataset: { profileId: 'B' }, value: 'visible edit' } : null },
-      async mutation(command) {
-        writes.push([command.profileId, command.value]);
-        if (command.profileId === 'A') await ready.promise;
+    const writes = [],
+      ready = Promise.withResolvers();
+    const { run, context, log } = windowBoundary(action, null, false, {
+      state: {
+        state: {
+          activeProfileId: 'B',
+          profiles: [
+            { id: 'A', notes: '' },
+            { id: 'B', notes: '' },
+          ],
+        },
+        drafts: new Map([['A', 'typed before switch']]),
+        noteTimer: 1,
+      },
+      deps: {
+        setTimeout() {},
+        clearTimeout() {},
+        doc: {
+          querySelector: (selector) =>
+            selector === '#note' ? { dataset: { profileId: 'B' }, value: 'visible edit' } : null,
+        },
+        async mutation(command) {
+          writes.push([command.profileId, command.value]);
+          if (command.profileId === 'A') await ready.promise;
+        },
       },
     });
-    vm.runInContext(section(renderer, 'function captureNote(', 'function noteBlock()'), context);
     const closing = run();
     await new Promise(setImmediate);
     assert.deepEqual(writes, [['A', 'typed before switch']]);
     assert.ok(!log.includes('close') && !log.includes('closed-overlay'));
     ready.resolve();
     await closing;
-    assert.deepEqual(writes, [['A', 'typed before switch'], ['B', 'visible edit']]);
-    assert.equal(context.drafts.size, 0);
+    assert.deepEqual(writes, [
+      ['A', 'typed before switch'],
+      ['B', 'visible edit'],
+    ]);
+    assert.equal(context.runtime.drafts.size, 0);
     assert.equal(log.at(-1), action === 'hide' ? 'closed-overlay' : 'close');
   });
 }

@@ -15,21 +15,12 @@ const catalog = require('../src/data/catalog.cjs'),
   game = require('../src/data/game-index.json'),
   world = require('../src/data/world-index.json');
 
+let createRendererFixture;
+test.before(async () => {
+  ({ createRendererFixture } = await import('./renderer-fixture.mjs'));
+});
+
 function rendererDraftBoundary(action) {
-  const vm = require('node:vm');
-  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/app.js'), 'utf8');
-  const markers = {
-    export: ['export', 'protection-open'],
-    'protection-export': ['protection-export', 'protection-import-volumes'],
-    import: ['import', 'launch'],
-    'protection-use-journal': ['protection-use-journal', 'protection-restore'],
-  };
-  const [start, end] = markers[action];
-  const body = source.slice(
-    source.indexOf("    case '" + start + "':"),
-    source.indexOf("    case '" + end + "':"),
-  );
-  assert(body.includes("case '" + start + "':"));
   let resolveWrite,
     rejectWrite,
     captured = false,
@@ -38,8 +29,7 @@ function rendererDraftBoundary(action) {
     resolveWrite = resolve;
     rejectWrite = reject;
   });
-  // Rejection is consumed by the real boundary when it waits for the draft.
-  // Keep a handler in the old-code red test too, so it cannot become unhandled.
+  // The test can reject the write before the action reaches its draft flush.
   write.catch(() => {});
   let resolveNotes;
   const noteWrite = new Promise((resolve) => {
@@ -47,38 +37,39 @@ function rendererDraftBoundary(action) {
   });
   const savedNotes = [];
   const snapshots = [];
-  const context = {
-    action,
-    id: 'synthetic-history',
-    protectionExportRequest: 0,
-    protectionView: { exportResultOverride: null },
-    captureJournalDraft: () => {},
-    flushJournalDrafts: async () => {},
-    captureIntentDrafts: () => {
-      captured = true;
+  const context = createRendererFixture(
+    {
+      protectionView: { exportResultOverride: null },
+      drafts: new Map([
+        ['profile-one', 'pending clear'],
+        ['profile-two', 'pending note'],
+      ]),
     },
-    flushIntentDrafts: async () => {
-      await write;
-      persisted = captured;
+    {
+      captureJournalDraft: () => {},
+      flushJournalDrafts: async () => {},
+      captureIntentDrafts: () => {
+        captured = true;
+      },
+      flushIntentDrafts: async () => {
+        await write;
+        persisted = captured;
+      },
+      saveNote: async (id) => {
+        await noteWrite;
+        savedNotes.push(id);
+      },
+      render: () => {},
+      toast: () => {},
+      refresh: async () => {},
+      call: async (method) => {
+        snapshots.push({ method, persisted });
+        return { cancelled: true };
+      },
     },
-    drafts: new Map([
-      ['profile-one', 'pending clear'],
-      ['profile-two', 'pending note'],
-    ]),
-    saveNote: async (id) => {
-      await noteWrite;
-      savedNotes.push(id);
-    },
-    render: () => {},
-    toast: () => {},
-    refresh: async () => {},
-    call: async (method) => {
-      snapshots.push({ method, persisted });
-      return { cancelled: true };
-    },
-  };
-  vm.createContext(context);
-  const run = () => vm.runInContext('(async () => { switch (action) { ' + body + ' } })()', context);
+  );
+  assert.equal(typeof context.handle, 'function');
+  const run = () => context.handle(action, 'synthetic-history');
   return { run, snapshots, resolveWrite, rejectWrite, resolveNotes, savedNotes };
 }
 
