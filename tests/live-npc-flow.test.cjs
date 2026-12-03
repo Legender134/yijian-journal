@@ -64,9 +64,9 @@ const observation = (friend = 70, extraQuests = []) =>
   );
 test('nonlinear future checkpoint uses actual same-cohort affinity and active affected tasks', () => {
   for (const [friend, phrase] of [
-    [69, /低于 70/],
-    [70, /取胜会让他离场.*线索也会失败/],
-    [90, /取胜会让他离场/],
+    [69, /好感 69.*判定时若仍低于 70.*可能进入另一段剧情并获得两本秘籍/],
+    [70, /好感 70.*判定时若仍不低于 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败/],
+    [90, /好感 90.*判定时若仍不低于 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败/],
   ]) {
     const flow = flowSnapshot(profile, saved, '', {
       dialogue: null,
@@ -190,11 +190,11 @@ test('current checkpoint consequences are visible before disclosure in both wind
   });
   const id = 'chenlinxi-recruit-followup';
   for (const [friend, affectedStep, expected] of [
-    [69, 1, /好感 69.*低于 70.*保留人物.*赠礼可能改变结果/],
-    [70, 1, /好感 70.*取胜会让他离场.*线索也会失败.*先不要推进/],
-    [90, 1, /好感 90.*取胜会让他离场.*线索也会失败/],
-    [90, 4, /好感 90.*取胜会让他离场/],
-    [null, 1, /先核对.*达到 70.*取胜会让他离场.*线索也会失败/],
+    [69, 1, /好感 69.*判定时若仍低于 70.*可能进入另一段剧情并获得两本秘籍/],
+    [70, 1, /好感 70.*判定时若仍不低于 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败/],
+    [90, 1, /好感 90.*判定时若仍不低于 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败/],
+    [90, 4, /好感 90.*判定时若仍不低于 70.*可能进入战斗并影响人物/],
+    [null, 1, /先核对陈麟熙好感.*判定时达到 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败/],
   ]) {
     const observed = observation(friend ?? 70);
     if (friend === null) observed.npcStates = [];
@@ -208,15 +208,17 @@ test('current checkpoint consequences are visible before disclosure in both wind
         compact ? `data-persist-detail="flow-risk-window-${id}"` : `data-flow-warning="${id}"`,
       );
       assert(start > 0);
-      const visible = html.slice(start, html.indexOf(compact ? '</summary>' : '<details', start));
+      const disclosure = html.indexOf(compact ? '</summary>' : '<details', start);
+      const visible = html.slice(start, disclosure);
       assert.match(visible.replace(/<[^>]*>/g, ''), expected);
-      assert.doesNotMatch(visible, /再在武馆与他对话/);
-      if (affectedStep === 4) assert.doesNotMatch(visible, /线索也会失败/);
+      assert.doesNotMatch(visible, /再在武馆与他对话|取胜会让他离场|线索也会失败/);
+      const details = html.slice(disclosure, html.indexOf('</article>', disclosure)).replace(/<[^>]*>/g, '');
+      assert.match(details, /判定前赠礼可能改变分支/);
       if (affectedStep === 1 && friend !== 69) {
         assert.match(visible, /data-action="flow-quest" data-id="quest-11272"/);
         assert.match(visible, /data-entity-id="quest-11272"/);
         assert.match(visible, /data-picture="quest-11272"/);
-      }
+      } else assert.doesNotMatch(visible, /灭门之案线索失败|data-entity-id="quest-11272"/);
     }
   }
   for (const branch of [12095, 12098]) {

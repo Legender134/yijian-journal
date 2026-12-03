@@ -4,9 +4,10 @@ const assert = require('node:assert/strict');
 const world = require('../src/data/world-index.json');
 const game = require('../src/data/game-index.json');
 const contracts = require('../src/data/npc-interactions.json');
+const itemStats = require('../src/data/item-stats.json');
 const { createNpcProgressProjector } = require('../src/core/npc-progress.cjs');
 const { encyclopedia } = require('../src/core/game-data.cjs');
-const project = createNpcProgressProjector({ world, game, contracts });
+const project = createNpcProgressProjector({ world, game, contracts, itemStats });
 const ids = [8500, 9001, 10011, 10309, 19112];
 const attributes = {
   1: 100,
@@ -87,8 +88,10 @@ test('public social NPC variants remain distinct and their observed private bags
       p.remainingItems.map((i) => [i.id, i.count]),
       [[10201, i + 1]],
     );
-    if (ids[i] !== 9001)
-      assert.equal(p.gift.status, 'unmet', 'No gift entry is not a missing affinity estimate');
+    if (ids[i] !== 9001) {
+      assert.equal(p.gift.status, 'unknown');
+      assert.equal(p.gift.checks.find((c) => c.code === 'interaction-not-declared').status, 'unknown');
+    }
   }
   assert.deepEqual(input, before);
   input.combat.npcStates.find((n) => n.id === 8500).inventory = [];
@@ -107,18 +110,21 @@ test('missing operation entries are explicit before observation and suppress unu
   for (const id of ids) {
     const entry = index.entries.find((e) => e.id === 'npc-' + id);
     const html = view.detail(index, entry.id, 1, reference);
+    const unseen = view.detail(index, entry.id);
     if (!entry.functions.includes('Gift')) {
-      assert.match(html, /赠礼：暂无入口/);
-      assert.doesNotMatch(
-        html,
-        /data-action="database-gifts"|data-action="journey-gift-dialog"|赠礼境界待确认|礼物至少/,
-      );
-      const unseen = view.detail(index, entry.id);
-      assert.match(unseen, /npc-unavailable-entry[^>]*>[^<]*赠礼[^<]*暂无入口/);
+      assert.match(html, /赠礼：固定资料无常规入口，当前情况待确认/);
+      assert.match(html, /赠礼境界待确认/);
+      assert.match(html, /礼物至少/);
+      assert.match(unseen, /npc-unavailable-entry[^>]*>[^<]*赠礼[^<]*：固定资料无常规入口，当前情况待确认/);
+      for (const detail of [html, unseen]) {
+        assert.doesNotMatch(detail, /class="detail-block person-gifts"|data-action="database-gifts"|data-action="journey-gift-dialog"/);
+        if (entry.hobbies.length) assert.match(detail, /<summary>初始偏好<\/summary>/);
+      }
     }
     if (!entry.functions.includes('Consult')) {
-      assert.match(html, /请教：暂无入口/);
-      assert.doesNotMatch(html, /待请教 \d+ 项/);
+      assert.match(html, /请教：固定资料无常规入口，当前情况待确认/);
+      assert.match(unseen, /npc-unavailable-entry[^>]*>[^<]*请教：固定资料无常规入口，当前情况待确认/);
+      assert.doesNotMatch(html, /可请教 \d+ 项/);
     }
     if (!entry.hobbies.length) assert.doesNotMatch(html, /data-action="database-gifts"/);
   }
@@ -255,11 +261,18 @@ test('Bu Weiyue initial fan mastery remains visible without becoming a current t
     const before = structuredClone(input);
     const result = project(input);
     const learning = result.people[0].learning.filter(s => s.kind === 'martial');
-    assert(!learning.some(s => s.id === 480));
+    const fan = learning.find(s => s.id === 480);
+    assert.equal(fan.teacherLevel, 10);
+    assert.equal(fan.status, 'unknown');
+    assert(fan.checks.some(c => c.status === 'unknown' && c.text === '青云扇法的请教资格待确认'));
     assert(learning.some(s => s.id === 477));
     assert.deepEqual(input, before);
     input.combat.player.skills = [{ id: 477, level: 1 }];
+    assert.deepEqual(project(input).people[0].learning.filter(s => s.kind === 'martial').map(s => s.id), [480]);
+    input.combat.player.skills.push({ id: 480, level: 1 });
     assert.equal(project(input).people[0].learning.filter(s => s.kind === 'martial').length, 0);
+    input.combat.player.skills = [{ id: 480, level: 1 }];
+    assert.deepEqual(project(input).people[0].learning.filter(s => s.kind === 'martial').map(s => s.id), [477]);
     actor.skills = [];
     input.combat.player.skills = [];
     assert.equal(project(input).people[0].learning.filter(s => s.kind === 'martial').length, 0);

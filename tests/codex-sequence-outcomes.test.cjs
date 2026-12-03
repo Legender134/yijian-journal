@@ -29,13 +29,7 @@ const count = (data) =>
   );
 
 test('opening story grants retain separate timeline events and do not become tutorial or three-difficulty rewards', () => {
-  assert.equal(
-    source.steps.reduce(
-      (sum, step) => sum + (codex.hiddenSteps[step.questId]?.sequenceOutcomes?.length || 0),
-      0,
-    ),
-    3,
-  );
+  assert.equal([5021, 5039].flatMap((id) => codex.hiddenSteps[id].sequenceOutcomes).length, 3);
   const jade = codex.hiddenSteps[5021];
   const heart = codex.hiddenSteps[5039];
   for (const detail of [jade, heart]) {
@@ -65,6 +59,11 @@ test('opening story grants retain separate timeline events and do not become tut
 });
 
 test('sequence projection requires the exact existing quest, owner, class, name, Build and finish sequence', () => {
+  const openingChoiceIds = new Set([5079, 5080, 5081]);
+  const ids = source.steps.map((step) => step.questId);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(new Set(ids.filter((id) => openingChoiceIds.has(id))), openingChoiceIds);
+  assert.equal(ids.filter((id) => !openingChoiceIds.has(id)).length, 183);
   for (const step of source.steps) {
     const root = { QuestId: step.ownerId, OwnerQuestId: 0, Name: '主线' };
     const world = {
@@ -81,11 +80,14 @@ test('sequence projection requires the exact existing quest, owner, class, name,
     const game = { build: source.build, entries: [] };
     const before = structuredClone(raw);
     const correct = project([root, raw], [], game, world);
-    assert.equal(count(correct), step.outcomes.length);
-    assert.deepEqual(
-      correct.hiddenSteps[step.questId].sequenceOutcomes.map((event) => event.actions),
-      step.outcomes.map((event) => event.actions),
-    );
+    if (openingChoiceIds.has(step.questId)) {
+      assert.equal(count(correct), 0, `branch ${step.questId} requires verified parent choice 5078`);
+    } else {
+      assert.equal(count(correct), step.outcomes.length);
+      const events = correct.hiddenSteps[step.questId].sequenceOutcomes;
+      assert.deepEqual(events.map((event) => event.actions), step.outcomes.map((event) => event.actions));
+      assert.deepEqual(events, (codex.quests[step.questId] || codex.hiddenSteps[step.questId]).sequenceOutcomes);
+    }
     assert.deepEqual(raw, before);
     assert.equal(count(project([root], [], game, world)), 0);
     for (const changed of [

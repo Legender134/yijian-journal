@@ -20,7 +20,7 @@ const current = (quests, mapName) => {
   return flowSnapshot(value.profiles[0], reference(quests, mapName));
 };
 
-test('arrival guidance names the mutually exclusive tasks before either has been accepted', () => {
+test('arrival guidance shows both ancient-coin rewards and their conditional pickup restrictions', () => {
   for (const place of ['津鲤村', 'LV_28_P']) {
     const flow = current([], place);
     const choice = flow.decisions.find((row) => row.id === id);
@@ -32,8 +32,14 @@ test('arrival guidance names the mutually exclusive tasks before either has been
       choice.affectedTasks.map((row) => row.questId),
       [11127, 11129],
     );
-    assert(choice.choices.every((row) => /排除本次/.test(row.effect)));
-    assert.equal(new Set(choice.sources.map((row) => row.author)).size, 2);
+    assert.deepEqual(choice.choices.map(({ label, effect }) => [label, effect]), [
+      ['小蝶之心', '交出古钱×1，获得纹龙佩×1、武学心得×1，小蝶好感+10。'],
+      ['司马相之心', '交出古钱×1，获得陶瓷塑像×1，司马相好感+10。'],
+    ]);
+    assert.match(choice.affectedTasks[0].effect, /小蝶委托已有任务记录.*司马相委托的接取条件可能不满足/);
+    assert.match(choice.affectedTasks[1].effect, /司马相委托已有任务记录.*小蝶委托的接取条件可能不满足/);
+    assert.deepEqual(choice.sources.filter((s) => s.author).map((s) => s.author), ['猫耳稀神サグメ', '爱生活（整理发布）']);
+    assert(choice.sources.some((s) => s.id === 'flow:jinliCoinGame'));
   }
   assert(!current([], '洛村').decisions.some((row) => row.id === id));
   assert(!current([], '').decisions.some((row) => row.id === id));
@@ -71,7 +77,8 @@ test('the same ancient coin entry exposes its location and both delivery choices
   const route = coin.acquisitionRoutes.find((row) => row.questId === 11129);
   assert.match(route.detail, /津鲤村小蝶右上方屋后/);
   assert.match(route.detail, /小蝶或司马相/);
-  assert.equal(route.sources.length, 2);
+  assert.deepEqual(route.sources.map((s) => s.id), ['flow:jinliCoinSagume', 'flow:jinliCoinStory', 'flow:jinliCoinGame']);
+  assert.match(route.uncertainty, /不能据背包没有古钱认定宝箱尚未开启/);
   for (const questId of [11128, 11130]) {
     const flow = current([{ id: questId, step: 1 }]);
     const taskMaterial = flow.active[0].steps[0].materials[0];
@@ -95,7 +102,7 @@ test('the saved village adds its two exact blueprint leads without guessing a ma
   for (const row of local) {
     assert.equal(row.locationMatch, true);
     assert.equal(row.stageMatch, false);
-    assert.match(row.rewards[0].probability, /不保证首胜/);
+    assert.match(row.rewards[0].probability, /普通比武获胜后可能随机抽取，不保证取得/);
     assert.equal(row.readiness.status, 'verify');
     assert.match(row.readiness.reason, /没有可核定的角色记录/);
   }

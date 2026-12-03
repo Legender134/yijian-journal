@@ -19,9 +19,9 @@ const saved = (quests = [], extra = {}) => ({
 const active = (root, step, extra = {}) =>
   saved([{ id: root, step: 1 }, ...(step ? [{ id: step, step: 1 }] : [])], extra);
 const narrow = [
-  { id: 'murder-clue-continue-choice', root: 11272, step: 11276, after: 11278 },
-  { id: 'gusu-wonton-food-record-choice', root: 11427, step: 11430, before: 11429, after: 11463 },
-  { id: 'lost-heirloom-return-choice', root: 13415, step: 13416 },
+  { id: 'murder-clue-continue-choice', root: 11272, step: 11276, after: 11278, consequence: /就此作罢会从任务列表移除本任务及关联步骤/ },
+  { id: 'gusu-wonton-food-record-choice', root: 11427, step: 11430, before: 11429, after: 11463, consequence: /打岔不含这次萧家食录奖励.*两项完成均得二十四气馄饨1份/ },
+  { id: 'lost-heirloom-return-choice', root: 13415, step: 13416, consequence: /两路都交出赤血珊瑚1份.*要价五千不含这两份药材/ },
 ];
 const curated = [
   {
@@ -33,25 +33,25 @@ const curated = [
   {
     id: 'jinli-coin-before-accepting',
     extra: { mapName: '津鲤村' },
-    consequence: /接取一方后.*另一条委托.*不能接/,
+    consequence: /一方任务已有记录时，另一方接取条件可能不满足/,
   },
   {
     id: 'chenlinxi-critical-choice',
     root: 12075,
     step: 12078,
-    consequence: /好感≥70.*陈麟熙离场.*灭门之案.*失败/,
+    consequence: /共饮时好感≥70.*可能进入战斗.*可能使进行中的灭门之案线索失败/,
   },
-  { id: 'bai-jin-rescue-route', root: 12030, step: 12033, consequence: /白锦身亡.*霹雳雷火弹.*绝笔图鉴/ },
+  { id: 'bai-jin-rescue-route', root: 12030, step: 12033, consequence: /交军情可能进入「血染峋谷」.*该任务记录描述白锦身亡/ },
   { id: 'chengyu-stay-choice', root: 5820, step: 5821, consequence: /送走程钰.*失去.*对话.*切磋/ },
-  { id: 'golden-scorpion-choice', root: 16000, step: 16006, consequence: /不能兼得.*挂坠.*截脉三式/ },
-  { id: 'kongliang-choice', root: 12280, step: 12293, consequence: /放弃.*漫天花雨/ },
-  { id: 'changsheng-formation-choice', root: 8499, step: 8536, consequence: /第二战速杀.*不保证获奖/ },
-  { id: 'changsheng-rescue-choice', root: 8830, step: 8831, consequence: /油尽灯枯.*好感.*不保证全员存活/ },
-  { id: 'ending-commitment', root: 20000, warning: true, consequence: /答应清虚任掌门.*关闭天机宫.*救商颂/ },
+  { id: 'golden-scorpion-choice', root: 16000, step: 16006, consequence: /交付消耗金蝎.*娜乌.*柳麻衣.*可能影响进行中的其他任务/ },
+  { id: 'kongliang-choice', root: 12280, step: 12293, consequence: /想拿漫天花雨，攻略建议袖手旁观.*后续剧情与冷鹰好感/ },
+  { id: 'changsheng-formation-choice', root: 8499, step: 8536, consequence: /第二战须在自动胜利前击败白惟一.*多人路线不含本次乘黄御风、太极九宫履图纸和羊脂净瓶图纸/ },
+  { id: 'changsheng-rescue-choice', root: 8830, step: 8831, consequence: /错过景陇赴约前的准备.*只选相救也无法补齐前情.*前情齐备后相救.*和解分支/ },
+  { id: 'ending-commitment', root: 20000, warning: true, consequence: /社区攻略称答应接任掌门可能影响重建天机宫和救商颂/ },
   { id: 'tianji-rebuild-choice', root: 24020, step: 24062, consequence: /回绝.*商颂身亡.*掌门承诺/ },
-  { id: 'xungu-night-breakout-choice', root: 5500, step: 5514 },
-  { id: 'xungu-find-yaoji-choice', root: 5500, step: 5536 },
-  { id: 'tianlong-hidden-passage-chests', root: 5600, step: 5647 },
+  { id: 'xungu-night-breakout-choice', root: 5500, step: 5514, consequence: /「放下兵器」会进入坐牢结局/ },
+  { id: 'xungu-find-yaoji-choice', root: 5500, step: 5536, consequence: /直接回辽城会跳过这次城内寻找与好感奖励/ },
+  { id: 'tianlong-hidden-passage-chests', root: 5600, step: 5647, consequence: /暗道按一次性路线收集，推进后可能无法返回补箱/ },
   ...narrow,
 ];
 
@@ -303,11 +303,12 @@ test('all seventeen curated prompts show one short reason before expansion and p
       assert(html.includes(`data-id="${esc(source.id)}"`));
       assert(full.includes(source.title));
     }
-    if (entry.consequence) assert.match(visible, entry.consequence, entry.id);
+    assert.match(visible, entry.consequence, entry.id);
     if (!entry.warning) {
       const card = view.choice(row, { compact: true });
       const at = card.indexOf('<details class="flow-choice-details"');
-      assert(card.indexOf('flow-reason-brief') < at);
+      assert(card.indexOf('flow-reason-brief') >= 0 && card.indexOf('flow-reason-brief') < at);
+      assert.match(textOnly(card.slice(0, at)), entry.consequence, entry.id);
       assert(!card.slice(at, card.indexOf('>', at)).includes(' open'));
       assert.match(card, new RegExp(`data-persist-detail="flow-choice-${entry.id}"`));
     }

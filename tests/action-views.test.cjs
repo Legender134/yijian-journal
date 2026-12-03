@@ -1199,18 +1199,18 @@ test('critical branch losses and prerequisites remain outside the collapsed choi
   const rules = require('../src/data/flow-guide.cjs').rules;
   for (const [id, expected] of [
     ['early-woodcutter-axe-choice', /换新.*武学笔记.*不能兼得/],
-    ['kongliang-choice', /放弃.*漫天花雨/],
-    ['golden-scorpion-choice', /不能兼得.*挂坠.*截脉三式/],
-    ['bai-jin-rescue-route', /交军情.*白锦身亡.*霹雳雷火弹.*绝笔.*不能同次兼得/],
+    ['kongliang-choice', /想拿漫天花雨.*攻略建议袖手旁观.*后续剧情与冷鹰好感/],
+    ['golden-scorpion-choice', /交付消耗金蝎.*娜乌.*柳麻衣.*可能影响进行中的其他任务/],
+    ['bai-jin-rescue-route', /交军情可能进入「血染峋谷」.*该任务记录描述白锦身亡.*同一周目取得尚待确认/],
     ['tianji-rebuild-choice', /回绝.*天机宫收益.*攻略记商颂身亡.*掌门承诺/],
     ['ganquan-prison-before-yixiantian', /直接出发.*兆成死亡.*仍会牺牲万彪/],
-    ['changsheng-formation-choice', /多人赴战没有.*轻功与鞋图.*三人.*第二战速杀/],
-    ['changsheng-rescue-choice', /不兼得.*油尽灯枯图鉴.*剧情.*好感.*不保证全员存活/],
-    ['qiluo-window', /晋升执法前.*火云神掌.*另一套队伍.*没有玄阳离火功/],
+    ['changsheng-formation-choice', /三人、孤身.*乘黄御风.*第二战须在自动胜利前击败白惟一.*多人路线不含本次乘黄御风、太极九宫履图纸和羊脂净瓶图纸/],
+    ['changsheng-rescue-choice', /错过景陇赴约前的准备.*只选相救也无法补齐前情.*前情齐备后相救.*可进入.*和解分支/],
+    ['qiluo-window', /晋升执法前.*火云神掌需另一套队伍与顺序.*本段不奖励玄阳离火功/],
     ['beggar-rest-order', /直接休息可能进入坏结局.*玉伯/],
     ['mowen-thankyou-gift-choice', /3000.*六博.*战斗/],
-    ['chenlinxi-critical-choice', /义正辞严.*共饮.*低于70.*共饮时好感≥70.*陈麟熙离场.*灭门之案线索失败/],
-    ['yanfu-investigation-choice', /放弃调查.*关闭查明真相/],
+    ['chenlinxi-critical-choice', /义正辞严.*共饮.*低于70.*共饮时好感≥70.*可能进入战斗.*可能使进行中的灭门之案线索失败/],
+    ['yanfu-investigation-choice', /放弃调查.*可能结束「查明真相」分支/],
     ['chengyu-stay-choice', /送走程钰.*失去.*对话.*切磋/],
   ]) {
     const row = rules.find((entry) => entry.id === id);
@@ -1218,9 +1218,14 @@ test('critical branch losses and prerequisites remain outside the collapsed choi
     for (const compact of [false, true]) {
       const html = view.panel({ decisions: [row] }, { compact });
       const start = html.indexOf('data-flow-decision');
-      const visible = html.slice(start, html.indexOf('<details', start));
+      const fold = html.indexOf('<details', start);
+      assert(start >= 0 && fold > start, id);
+      const visible = html.slice(start, fold).replace(/<[^>]*>/g, '');
       assert.match(visible, expected, id);
       const detail = detailsWithClass(html, 'flow-choice-details')[0];
+      if (id === 'golden-scorpion-choice') assert.match(detail.body, /交付会消耗一只金蝎/);
+      if (id === 'changsheng-rescue-choice')
+        assert.match(detail.body, /提前询问商葶苧.*顾思归60、娜乌70好感/);
       if (row.recommendation.reason)
         assert(detail.body.includes(row.recommendation.reason), id + ' retains the full reason');
     }
@@ -1248,16 +1253,20 @@ test('default late-stage risk summaries expose every irreversible route before o
     const [risks] = detailsWithClass(html, 'flow-compact-risks');
     assert.match(risks.opening, /\bopen(?:\s|=|>)/);
     const rows = detailsWithClass(risks.body, 'flow-risk-window');
-    const visible = rows.map((row) => row.summary).join('\n');
-    assert.match(visible, /清虚.*掌门.*关闭天机宫.*救商颂/);
+    const visible = rows.map((row) => row.summary.replace(/<[^>]*>/g, '')).join('\n');
+    assert.match(visible, /清虚.*社区攻略称答应接任掌门可能影响重建天机宫和救商颂/);
     if (main === 20000) {
-      assert.match(visible, /阎浮镇.*放弃调查.*关闭查明真相/);
+      assert.match(visible, /阎浮镇.*放弃调查.*可能结束「查明真相」分支/);
       assert.match(visible, /小彤.*林地.*两个宝箱.*离开不返/);
-      assert.match(visible, /元启.*天剑宗.*存亡/);
+      assert.match(visible, /回天剑宗完成「点醒元启」.*若未完成.*天佛窟.*元启失控袭击同伴/);
     }
     assert(rows.every((row) => !/\bopen(?:\s|=|>)/.test(row.opening)));
+    const mainMessages = [...view.panel(flow).matchAll(
+      /<article[^>]*data-flow-warning="[^"]+"><p class="flow-warning-message">([\s\S]*?)<\/p>/g,
+    )].map((match) => match[1].replace(/<[^>]*>/g, ''));
     for (const warning of flow.warnings) {
       assert(visible.includes(warning.compactWarning), warning.id);
+      assert(mainMessages.includes(warning.compactWarning), warning.id + ' appears before the main disclosure');
       assert(risks.body.includes(warning.warning), warning.id + ' preserves the full qualification');
     }
     const home = view.panel(flow, { summary: true });
@@ -1302,7 +1311,7 @@ test('the shipped Lotus warning expands directly to actions without repeating it
   );
   assert.match(window.body, /处理水匪后到湖中央查看场景/);
   assert.match(window.body, /data-id="quest-11942"/);
-  assert.match(window.body, /武当山门剧情推进后，无法再触发湖中会晤/);
+  assert.match(window.body, /武当山门相关记录出现后，这处湖中入口不再满足默认条件/);
   assert.doesNotMatch(html, /精确触发步骤待核对/);
 });
 
@@ -1324,14 +1333,15 @@ test('the crossed Lotus window gives its confirmed boundary without repeating th
   const html = (await views).panel(flow, { compact: true });
   const window = detailsWithClass(html, 'flow-risk-window').find((row) => row.summary.includes('莲湖会晤'));
   assert(window);
-  assert.match(window.summary, /莲湖会晤.*接取窗口已关闭/);
+  assert.match(window.summary, /莲湖会晤：湖中入口条件不满足/);
   assert.doesNotMatch(window.summary, /先去|能否继续须核对/);
   assert.match(window.body, /接取条件/);
   assert.match(window.body, /data-id="quest-11942"/);
-  assert.match(window.body, /武当山门剧情推进后，无法再触发湖中会晤/);
+  assert.match(window.body, /武当山门相关记录出现后，这处湖中入口不再满足默认条件/);
   assert.doesNotMatch(window.body, /处理水匪后到湖中央查看场景|flow-pickup|已越过提示节点|先去莲心湖/);
   const main = (await views).panel(flow);
-  assert.match(main, /class="flow-warning-message">莲湖会晤：接取窗口已关闭<\/p>/);
+  assert.match(main, /class="flow-warning-message">莲湖会晤：湖中入口条件不满足<\/p>/);
+  assert.match(main, /武当山门相关记录出现后，这处湖中入口不再满足默认条件/);
   assert.match(html, /流程提醒 · 1 项/);
   assert.doesNotMatch(html, /推进前确认/);
   assert.match(main, /流程提醒/);
@@ -1400,7 +1410,8 @@ test('closed Qiluo guidance keeps prior preparation and choices behind an explic
       assert(previous);
       assert.equal(previous.summary, '此前做法与分支');
       assert.doesNotMatch(previous.opening, /\bopen\b/);
-      assert.match(previous.body, /推荐做法.*选参加.*火云神掌/s);
+      assert.match(previous.body, /推荐做法.*出发前另存一份.*保留白锦、冷无情/s);
+      assert.match(previous.body, /苦老的火云神掌分支.*见苦老得火云神掌.*本段不发玄阳离火功/s);
       const groups = detailsWithClass(html, compact && !accepted ? 'flow-risk-window' : 'flow-rule-details');
       const current = groups.find((row) => row.body.includes('当前无法完成这一步出发'));
       assert(current);
@@ -1409,7 +1420,7 @@ test('closed Qiluo guidance keeps prior preparation and choices behind an explic
         '',
       );
       assert.match(outside, /出发条件/);
-      assert.doesNotMatch(outside, /推荐做法|选参加|先核对道微|截止：/);
+      assert.doesNotMatch(outside, /推荐做法|出发前另存一份|苦老的火云神掌分支|选参加|先核对道微|截止：/);
     }
   }
 });

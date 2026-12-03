@@ -169,9 +169,9 @@ test('Huainan rewards remain attached to four separate completion steps and two 
   assert(raw(18036).finish[0].some((row) => row.type === 'CItem' && row.id === 10464 && row.value === -1));
   const refuse = rule.choices[0].effect;
   const agree = rule.choices[1].effect;
-  assert.match(refuse, /完成白首不相离才开启.*完成雅姑对话得没药×1、武学感悟×3.*完成寨阿龙对话得龙骨×1、铜钱10000、蜂王浆×10/);
+  assert.match(refuse, /完成白首不相离才开启.*完成雅姑对话得没药×1、武学感悟×3.*完成寨阿龙对话得龙骨×1、基础铜钱10000、蜂王浆×10/);
   assert.match(refuse, /开启对话时尚未领取/);
-  assert.match(agree, /完成这段剧情时得武学感悟×2、乙木丹×2及槐花×1.*再交出槐花与银梳、完成交付时得铜钱5000、蜂王浆×5/);
+  assert.match(agree, /完成这段剧情时得武学感悟×2、乙木丹×2及槐花×1.*再交出槐花与银梳、完成交付时得基础铜钱5000、蜂王浆×5/);
   assert.doesNotMatch(refuse, /乙木丹|5000|必得|当场/);
   assert.doesNotMatch(agree, /10000|没药|龙骨|蜂王浆×10|必得|当场/);
   assert.doesNotMatch(JSON.stringify(rule), /三日|永久死亡|全局最优/);
@@ -310,7 +310,7 @@ test('the early route keeps flower hand-in rewards separate, states the Nawu and
   }
   assert.match(route.choices[0].effect, /胜利且娜乌在队才继续/);
   assert.match(route.choices[1].effect, /完成交付后得铜钱1000、蜂王浆×2.*结束本任务/);
-  assert.match(route.uncertainty, /战斗失败.*娜乌不在队.*归还银梳并返回拾花/);
+  assert.match(route.uncertainty, /战斗未胜，或胜利时娜乌不在队，可能进入归还银梳、返回拾花的后续/);
   assert.doesNotMatch(route.choices[1].effect, /乙木丹|武学感悟|龙骨|10000|5000|永久|全局绝版/);
   assert(!contracts.contracts.some((row) => [18002, 18003, 18007, 18008, 18010].includes(row.questId)));
   const invented = flowSnapshot(profile, null, '', { dialogue: { schema: 1, sequence: 1, questId: 18002, npcId: 0, options: [{ index: 1, text: '花' }, { index: 2, text: '梳子' }] } });

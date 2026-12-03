@@ -114,13 +114,21 @@ test('person preferences are an explicit filter and never silently remove the se
   const person = game.entries.find((row) => row.kind === '人物' && row.hobbyKeys.length);
   const preferred = giftChoices(game, 'item', { personId: person.id, preferredOnly: true });
   assert.ok(preferred.total > 0);
-  assert.ok(preferred.rows.every((row) => person.hobbyKeys.includes(row.typeKey)));
+  assert.ok(preferred.rows.every((row) => row.gameId === 254 || person.hobbyKeys.includes(row.typeKey)));
   const other = game.entries.find(
-    (row) => row.kind === '物品' && row.giftable && !person.hobbyKeys.includes(row.typeKey),
+    (row) => row.kind === '物品' && row.giftable && row.gameId !== 254 && !person.hobbyKeys.includes(row.typeKey),
   );
   assert.equal(
     giftChoices(game, 'item', { personId: person.id, preferredOnly: true, selectedId: other.id }).pinned.id,
     other.id,
   );
-  assert.equal(giftChoices(game, 'item', { personId: 'unknown', preferredOnly: true }).total, 0);
+  const unknown = { personId: 'unknown', preferredOnly: true };
+  const universal = giftChoices(game, 'item', unknown);
+  assert.equal(universal.total, 1);
+  assert.deepEqual(universal.rows.map((row) => [row.id, row.name]), [['item-254', '切磋宝典']]);
+  const quality = universal.rows[0].quality;
+  const stocked = { ...unknown, quality, stockOnly: true, stock: { known: true, available: { 254: 1 } } };
+  assert.deepEqual(giftChoices(game, 'item', stocked).rows.map((row) => row.id), ['item-254']);
+  assert.equal(giftChoices(game, 'item', { ...stocked, stock: { known: true, available: {} } }).total, 0);
+  assert.equal(giftChoices(game, 'item', { ...stocked, quality: quality === '白' ? '绿' : '白' }).total, 0);
 });

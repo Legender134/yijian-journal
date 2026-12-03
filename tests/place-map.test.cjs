@@ -125,7 +125,22 @@ test('place tooltip embeds the same map without interactive controls or technica
   assert.match(html, /place-map-preview/);
   assert.match(html, /data-map-place="LV_25_P"/);
   assert.match(html, /role="img"/);
-  assert.doesNotMatch(html, /<button|data-action=|sourceFiles|21798996|SHA|\.sav/);
+  assert.doesNotMatch(html, /<button|data-action=|<details|sourceFiles|21798996|SHA|\.sav/);
+});
+
+test('place detail links direct map events and possible related quests in separate disclosures', async () => {
+  const { createWorldViews } = await import('../src/renderer/world-views.js');
+  const index = encyclopedia();
+  const view = createWorldViews({
+    esc, pill: esc, iconButton: () => '', picture: () => '',
+    act: (action, label, _className, id) => `<button data-action="${action}" data-id="${id}">${label}</button>`,
+  });
+  const html = view.placeDetail(index, 'place-9', {});
+  for (const [summary, id] of [['相关地图事件', 12110], ['可能相关的任务', 11007]]) {
+    const section = html.match(new RegExp(`<summary>${summary}[^<]*</summary>([\\s\\S]*?)</details>`))?.[1];
+    assert(section, summary);
+    assert.match(section, new RegExp(`<button data-action="world-quest" data-id="quest-${id}">`));
+  }
 });
 
 test('faction alias markers and sourced interior regions remain useful without inventing an indoor coordinate', async () => {

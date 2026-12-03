@@ -25,7 +25,7 @@ const npcs = [
     skills: [{ id: 100, level: 10 }],
     inventory: [{ id: 100034, count: 1 }],
   }),
-  savedNpc(10047, { inventory: [{ id: 100073, count: 1 }] }),
+  savedNpc(10047, { inventory: [{ id: 100073, count: 1 }], skills: [{ id: 151, level: 5 }] }),
   savedNpc(10038),
 ];
 const writeSave = (rows) => {
@@ -54,6 +54,7 @@ async function setNpcFilters(page, filters) {
   const names = await box
     .locator('[data-npc-progress-filter]')
     .evaluateAll((nodes) => nodes.map((node) => node.dataset.npcProgressFilter));
+  for (const name of filters) assert.ok(names.includes(name), 'Missing NPC filter: ' + name);
   for (const name of names)
     await box.locator(`#npc-progress-filter-${name}`).setChecked(filters.includes(name));
   await box.locator('> summary').click();
@@ -192,24 +193,29 @@ const pulse = () => {
     await main.locator('[data-npc-progress-card="10016"]').waitFor();
     assert.equal(await main.locator('[data-npc-progress-card="10016"]').evaluate((node) => node.open), false);
     await main.screenshot({ path: path.join(output, 'main-pending.png') });
-    await setNpcFilters(main, ['ready', 'nearby', 'missing']);
+    assert.equal(await main.locator('#npc-progress-filter-ready').count(), 0);
+    assert.equal(await main.locator('[data-npc-progress-card="10047"]').isVisible(), true);
+    await setNpcFilters(main, ['nearby', 'missing']);
     assert.equal(await main.locator('[data-npc-progress-card="10016"]').isVisible(), true);
     assert.equal(await main.locator('[data-npc-progress-card="10047"]').count(), 0);
     await setNpcFilters(main, []);
     await main.locator('.npc-progress-tabs [data-action="npc-progress-tab"][data-id="locked"]').click();
     const wei = main.locator('[data-npc-progress-card="10047"]');
+    assert.match(await wei.locator('> summary').innerText(), /请教：好感 50（当前 0）/);
     await wei.locator('> summary').click();
     assert.match(await wei.innerText(), /前往村口|买酒/);
     assert.match(await wei.innerText(), /暂时上限 0/);
     await main.locator('.npc-progress-tabs [data-action="npc-progress-tab"][data-id="learning"]').click();
     const jiang = main.locator('[data-npc-progress-card="10016"]');
     await jiang.locator('> summary').click();
-    await jiang.locator('[data-persist-detail="npc-learning-10016"] > summary').click();
-    assert.match(await jiang.innerText(), /炼丹.*1 → 3/s);
-    await assertNpcHover(main, 10016, /私物还剩 1 种/);
+    const learningSummary = jiang.locator('[data-persist-detail="npc-learning-10016"] > summary');
+    assert.match(await learningSummary.innerText(), /^请教候选 · \d+ 项$/);
+    await learningSummary.click();
+    assert.match(await jiang.innerText(), /炼丹 · 存档基础等级：你 1 级 · 对方 3 级/);
+    await assertNpcHover(main, 10016, /剩余私物 1 种/);
     await jiang.locator('[data-action="database-detail"][data-id="npc-10016"]').first().click();
     await main.locator('#overlay [data-npc-progress="10016"]').waitFor();
-    assert.match(await main.locator('#overlay [data-npc-progress="10016"]').innerText(), /私物还剩 1 种/);
+    assert.match(await main.locator('#overlay [data-npc-progress="10016"]').innerText(), /剩余私物 1 种/);
     await main.keyboard.press('Escape');
     const opening = app.waitForEvent('window');
     await main.locator('[data-action="compact"]').click();
@@ -225,7 +231,8 @@ const pulse = () => {
     await small.locator('[data-npc-progress-card="10016"] > summary').click();
     await small.screenshot({ path: path.join(output, 'companion-expanded.png') });
     await small.locator('.npc-progress-tabs [data-action="npc-progress-tab"][data-id="learning"]').click();
-    await setNpcFilters(small, ['ready', 'nearby']);
+    assert.equal(await small.locator('#npc-progress-filter-ready').count(), 0);
+    await setNpcFilters(small, ['nearby']);
     await small.locator('[data-action="main"]').first().click();
     await main.waitForFunction(() => document.querySelector('#npc-progress-search')?.value === '江吟风');
     assert.equal(
@@ -235,7 +242,7 @@ const pulse = () => {
       'true',
     );
     assert.equal(await main.locator('[data-npc-progress-card="10016"]').isVisible(), true);
-    assert.equal(await main.locator('#npc-progress-filter-ready').isChecked(), true);
+    assert.equal(await main.locator('#npc-progress-filter-ready').count(), 0);
     assert.equal(await main.locator('#npc-progress-filter-nearby').isChecked(), true);
     await main.locator('[data-action="compact"]').first().click();
 
@@ -298,7 +305,7 @@ const pulse = () => {
     await search.fill('江吟风');
     await small.locator('.npc-progress-tabs [data-action="npc-progress-tab"][data-id="remaining"]').click();
     // Clearing the NPC bag after saving removes only the collection entry;
-    // its unlearned arts and higher craft level remain available to consult.
+    // its unlearned arts and higher craft level remain consultation candidates.
     expected = writeSave([player, { ...npcs[1], inventory: [] }, npcs[2], npcs[3]]);
     await small.locator('[data-npc-progress-card="10016"]').waitFor({ state: 'detached', timeout: 10000 });
     assert.equal(await search.inputValue(), '江吟风');
@@ -306,7 +313,7 @@ const pulse = () => {
     await small.locator('[data-npc-progress-card="10016"]').waitFor();
     await small.locator('.npc-progress-tabs [data-action="npc-progress-tab"][data-id="learning"]').click();
     await small.locator('[data-npc-progress-card="10016"]').waitFor();
-    await assertNpcHover(small, 10016, /私物已清空/);
+    await assertNpcHover(small, 10016, /暂无可取私物/);
     token = fs.readFileSync(path.join(data, 'game-bridge/token.txt'), 'utf8');
     publish([{ id: 100034, count: 2 }]);
     pulse();
@@ -317,6 +324,11 @@ const pulse = () => {
       document.querySelector('[data-npc-progress-page]')?.textContent.includes('现场更新'),
     );
     assert.match(await small.locator('[data-npc-progress-card="10016"] > summary').innerText(), /×2/);
+    await setNpcFilters(small, ['ready']);
+    const readyLabel = small.locator('#npc-progress-filters label').filter({ has: small.locator('#npc-progress-filter-ready') });
+    assert.match(await readyLabel.textContent(), /已知条件满足/);
+    assert.equal(await small.locator('#npc-progress-filter-ready').isChecked(), true);
+    assert.match(await small.locator('[data-npc-progress-card="10016"] > summary').innerText(), /比武：当前入口待确认/);
     await setNpcFilters(small, ['ready', 'nearby', 'missing']);
     await small.locator('.npc-progress-list [data-action="npc-progress-filter"][data-id="all"]').waitFor();
     assert.match(await small.locator('.npc-progress-list').innerText(), /背包状态未读取/);
@@ -402,8 +414,8 @@ const pulse = () => {
     const initialPerson = main.locator('[data-action="database-detail"][data-id="npc-10016"]').first();
     await initialPerson.focus();
     await main.locator('#entity-preview').waitFor({ state: 'visible' });
-    assert.match(await main.locator('#entity-preview').innerText(), /私物还剩 1 种/);
-    assert.doesNotMatch(await main.locator('#entity-preview').innerText(), /固定私物|私物已清空/);
+    assert.match(await main.locator('#entity-preview').innerText(), /剩余私物 1 种/);
+    assert.doesNotMatch(await main.locator('#entity-preview').innerText(), /固定私物|暂无可取私物/);
     await main.keyboard.press('Escape');
     await small
       .locator('[data-npc-progress-card="10016"] [data-action="database-detail"][data-id="npc-10016"]')
@@ -425,7 +437,7 @@ const pulse = () => {
     publish([]);
     pulse();
     await small.waitForFunction(() =>
-      document.querySelector('#overlay [data-npc-progress="10016"]')?.textContent.includes('私物已清空'),
+      document.querySelector('#overlay [data-npc-progress="10016"]')?.textContent.includes('暂无可取私物'),
     );
     await small.screenshot({ animations: 'disabled', path: path.join(output, 'live-codex-cleared.png') });
     await small.keyboard.press('Escape');
@@ -445,7 +457,7 @@ const pulse = () => {
         .getAttribute('data-id'),
       'npc-10016',
     );
-    assert.match(await teacher.innerText(), /可请教/);
+    assert.match(await teacher.innerText(), /查看请教条件/);
     publish([], {
       npcs: [
         liveNpc(0, { skills: [{ id: 850, level: 1 }] }),
@@ -471,8 +483,9 @@ const pulse = () => {
     publish([]);
     pulse();
     await small.waitForFunction(() =>
+      !document.querySelector('.skill-teachers > summary')?.textContent.includes('保存时状态') &&
       [...document.querySelectorAll('.skill-teachers .codex-source-row')].some(
-        (row) => row.querySelector('[data-id="npc-10016"]') && row.textContent.includes('可请教'),
+        (row) => row.querySelector('[data-id="npc-10016"]') && row.textContent.includes('查看请教条件'),
       ),
     );
     assert.doesNotMatch(await small.locator('.skill-teachers > summary').innerText(), /保存时状态/);
@@ -528,12 +541,12 @@ const pulse = () => {
     assert.doesNotMatch(await main.locator('#overlay').innerText(), /987,?654/);
     await main.locator('#overlay [data-action="drawer-back"]').click();
     await main.locator('#overlay [data-npc-progress="10047"]').waitFor();
-    assert.match(await main.locator('#overlay [data-npc-progress="10047"]').innerText(), /私物还剩 1 种/);
+    assert.match(await main.locator('#overlay [data-npc-progress="10047"]').innerText(), /剩余私物 1 种/);
     await main.keyboard.press('Escape');
     await main.locator('[data-action="compact"]').first().click();
     await small.locator('#overlay [data-action="drawer-back"]').click();
     await small.locator('#overlay [data-npc-progress="10047"]').waitFor();
-    assert.match(await small.locator('#overlay [data-npc-progress="10047"]').innerText(), /私物还剩 1 种/);
+    assert.match(await small.locator('#overlay [data-npc-progress="10047"]').innerText(), /剩余私物 1 种/);
     if (await small.locator('[data-persist-detail="person-related-quests-npc-10047"]:not([open])').count())
       await small.locator('[data-persist-detail="person-related-quests-npc-10047"] > summary').click();
     await small.locator('#overlay [data-action="world-quest"][data-id="quest-5062"]').first().click();
@@ -573,12 +586,13 @@ const pulse = () => {
     assert.match(await small.locator('.flow-state-notice').innerText(), /现场更新暂停.*最近保存/);
     await small.locator('.npc-progress-tabs [data-action="npc-progress-tab"][data-id="learning"]').click();
     const fallback = small.locator('[data-npc-progress-card="10016"]');
+    assert.equal(await small.locator('#npc-progress-filter-ready').count(), 0);
     if (!(await fallback.evaluate((node) => node.open))) await fallback.locator('> summary').click();
     const learningDetail = fallback.locator('[data-persist-detail="npc-learning-10016"]');
     if (!(await learningDetail.evaluate((node) => node.open)))
       await learningDetail.locator('> summary').click();
-    assert.match(await fallback.innerText(), /1 → 3/);
-    await assertNpcHover(small, 10016, /私物已清空/);
+    assert.match(await fallback.innerText(), /炼丹 · 存档基础等级：你 1 级 · 对方 3 级/);
+    await assertNpcHover(small, 10016, /暂无可取私物/);
     await fallback.locator('[data-action="database-detail"][data-id="npc-10016"]').first().click();
     await small.locator('#overlay .flow-state-notice').waitFor({ state: 'visible' });
     await small.screenshot({ animations: 'disabled', path: path.join(output, 'withdrawn-codex-notice.png') });
@@ -597,27 +611,27 @@ const pulse = () => {
       .first()
       .click();
     await small.locator('#overlay [data-npc-progress="10016"]').waitFor();
-    assert.match(await small.locator('#overlay [data-npc-progress="10016"]').innerText(), /私物还剩 1 种/);
+    assert.match(await small.locator('#overlay [data-npc-progress="10016"]').innerText(), /剩余私物 1 种/);
     await main.evaluate(async () => {
       const result = await window.journal.mutate({ type: 'save-slot', value: '1.sav', mode: 'slot' });
       if (!result.ok) throw Error(result.error);
     });
     await small.waitForFunction(() =>
-      document.querySelector('#overlay [data-npc-progress="10016"]')?.textContent.includes('私物已清空'),
+      document.querySelector('#overlay [data-npc-progress="10016"]')?.textContent.includes('暂无可取私物'),
     );
     await small.locator('#overlay [data-action="main"]').click();
     await main.waitForFunction(() =>
-      document.querySelector('#overlay [data-npc-progress="10016"]')?.textContent.includes('私物已清空'),
+      document.querySelector('#overlay [data-npc-progress="10016"]')?.textContent.includes('暂无可取私物'),
     );
     assert.equal(await main.locator('#overlay [data-npc-progress-origin="saved"]').innerText(), '保存时');
     await main.screenshot({ animations: 'disabled', path: path.join(output, 'saved-person-source.png') });
     await main.keyboard.press('Escape');
     if (await small.locator('#overlay .drawer').isVisible()) await small.keyboard.press('Escape');
-    await assertNpcHover(main, 10016, /私物已清空/);
+    await assertNpcHover(main, 10016, /暂无可取私物/);
     await main.locator('[data-action="compact"]').first().click();
     const closeFixedDetail = small.locator('#overlay [data-action="close-overlay"]').first();
     if (await closeFixedDetail.isVisible()) await closeFixedDetail.click();
-    await assertNpcHover(small, 10016, /私物已清空/);
+    await assertNpcHover(small, 10016, /暂无可取私物/);
     await main.evaluate(async () => {
       const result = await window.journal.mutate({ type: 'save-slot', value: '', mode: 'latest' });
       if (!result.ok) throw Error(result.error);
@@ -636,10 +650,10 @@ const pulse = () => {
       { id: 11272, step: 1 },
     ];
     for (const [friend, pattern] of [
-      [70, '好感 70.*取胜会让他离场.*线索也会失败'],
-      [90, '好感 90.*取胜会让他离场.*线索也会失败'],
-      [69, '好感 69.*低于 70.*保留人物.*赠礼可能改变结果'],
-      [null, '先核对.*达到 70.*取胜会让他离场.*线索也会失败'],
+      [70, '好感 70.*判定时若仍不低于 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败'],
+      [90, '好感 90.*判定时若仍不低于 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败'],
+      [69, '好感 69.*判定时若仍低于 70.*可能进入另一段剧情并获得两本秘籍'],
+      [null, '先核对陈麟熙好感.*判定时达到 70.*可能进入战斗并影响人物.*也可能使进行中的灭门之案线索失败'],
     ]) {
       publish([], {
         quests: checkpointQuests,

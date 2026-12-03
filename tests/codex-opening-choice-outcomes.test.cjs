@@ -28,7 +28,7 @@ const sequenceCount = (data) =>
   );
 
 test('opening choices separate their initial weapon from the exact two-item chest variant and retain actual instance provenance', () => {
-  assert.equal(sequenceCount(codex), 6);
+  assert.equal(cases.flatMap(([id]) => codex.hiddenSteps[id].sequenceOutcomes).length, 3);
   assert.equal(codex.gatherSources.length, 3);
   for (const [questId, initial, gatherId, equipment, manual] of cases) {
     const step = codex.hiddenSteps[questId];
@@ -173,9 +173,13 @@ test('shared codex drawers show initial weapons and conditional chest items thro
   const rescue = index.world.quests.find((quest) => quest.gameId === 5176);
   const weapons = views.quest(index, opening, null),
     chest = views.quest(index, rescue, null);
+  const steps = weapons.split('<div class="codex-outcome-step" data-quest-step="').slice(1);
   for (const [questId, initial, gatherId, equipment, manual] of cases) {
-    assert.match(weapons, new RegExp(`data-quest-step="${questId}"`));
-    assert.match(weapons, new RegExp(`data-id="item-${initial}"`));
+    const step = steps.find((part) => part.startsWith(`${questId}">`));
+    assert(step, String(questId));
+    const awards = [...step.matchAll(/<section class="codex-sequence-outcome">([\s\S]*?)<\/section>/g)];
+    assert.equal(awards.length, 1);
+    assert.deepEqual([...awards[0][1].matchAll(/data-id="item-(\d+)"/g)].map((m) => Number(m[1])), [initial]);
     assert.match(chest, new RegExp(`data-gather-id="${gatherId}"`));
     for (const id of [equipment, manual]) {
       assert.match(chest, new RegExp(`data-id="item-${id}"`));
@@ -239,6 +243,14 @@ test('flow option rewards resolve all three exact item images and manuals instea
   );
   const choice = flow.decisions.find((row) => row.id === 'early-jingyin-weapon-choice');
   assert(choice);
+  const rewards = [
+    ['剑系武器', '当场：纯钢剑×1；山寨宝箱：长虹剑×1、惊雷剑法秘籍×1。'],
+    ['拳系武器', '当场：兽皮拳套×1；山寨宝箱：虬龙拳套×1、化功绵掌秘籍×1。'],
+    ['刀系武器', '当场：环首刀×1；山寨宝箱：紫铜刀×1、霹雳霸刀秘籍×1。'],
+  ];
+  assert.equal(choice.choices.length, rewards.length);
+  for (const [label, effect] of rewards)
+    assert.equal(choice.choices.find((option) => option.label === label)?.effect, effect);
   const view = createFlowViews({
     ...helpers,
     act: refs.button,
@@ -253,6 +265,8 @@ test('flow option rewards resolve all three exact item images and manuals instea
       /<dl class="flow-choices">[\s\S]*?<\/dl>|<div class="flow-choices">[\s\S]*?<\/div>/,
     )?.[0];
     assert(options);
+    const optionText = options.replace(/<[^>]*>/g, '');
+    for (const [label, effect] of rewards) assert(optionText.includes(label + effect), label);
     for (const [_quest, initial, _gather, equipment, manual] of cases)
       for (const id of [initial, equipment, manual]) {
         assert.match(options, new RegExp(`data-id="item-${id}"`));

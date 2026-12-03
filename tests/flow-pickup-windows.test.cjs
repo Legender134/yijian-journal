@@ -162,10 +162,12 @@ test('every recorded NoQuest boundary closes pickup including zero and not-accep
       assert(!flow.opportunities.some((row) => row.questId === root));
       const notice = warning(flow, ruleId);
       assert(notice && notice.deadlineReached);
-      assert.match(notice.message, /接取条件已不满足/);
+      assert.match(notice.message, /默认接取条件不满足/);
       if (main === 5850) assert.match(notice.message, /不表示已接任务失败/);
       else {
-        assert.match(notice.message, /进行中的.*晋升正常结算时失败/);
+        assert.match(notice.message, main === 5304
+          ? /精英晋升结算可能使进行中的演武试艺失败/
+          : /进行中的平阳王家会在首座晋升正常结算时失败/);
         assert(
           !warning(flow, main === 5304 ? 'elite-active-quests' : 'chief-active-quests'),
           'unrecorded affected roots are not current risks',
@@ -205,7 +207,7 @@ test('NoQuest closure keeps accepted progress unchanged while the proved normal-
     risk.affectedTasks.map((task) => task.questId),
     [14074, 13824],
   );
-  assert(risk.affectedTasks.every((task) => /正常晋升结算.*失败/.test(task.effect)));
+  assert(risk.affectedTasks.every((task) => /晋升相关结算可能使进行中的任务失败/.test(task.effect)));
   assert(flow.active.some((task) => task.gameId === 14074));
   assert(flow.active.some((task) => task.gameId === 13824));
   assert(
@@ -360,14 +362,16 @@ test('main and companion renderer keep concrete pickup impacts and leave closed/
     const flow = flowSnapshot(profile, ref);
     const companion = companionSnapshot(defaults(), catalog, ref);
     assert.equal(companion.hints[0].type, 'flow-warning');
-    assert.match(
-      companion.hints[0].title,
-      main === 5304 ? /演武试艺/ : main === 5850 ? /五仙花酿/ : /重回碗子山/,
-    );
+    const title = companion.hints[0].title;
+    if (main === 5304) assert.match(title, /演武试艺/);
+    if (main === 5850) assert.match(title, /比武交流.*协助演武.*护送货物.*筹备礼物/);
+    if (main === 5980) assert.match(title, /千金蟾衣.*画舫轻歌.*白帝剑器.*四大武家/);
+    assert(companion.flow.warnings.some((row) => row.id === id));
     for (const compact of [false, true]) {
       const html = views.panel(flow, { compact });
-      assert(html.includes(`data-flow-warning="${id}"`));
-      assert.match(html, expected);
+      const card = html.match(new RegExp(`<article[^>]*data-flow-warning="${id}"[^>]*>([\\s\\S]*?)</article>`))?.[1];
+      assert(card, id);
+      assert.match(card, expected);
       assert.doesNotMatch(
         warning(flow, id)
           .conditions.map((row) => row.text)
@@ -376,10 +380,16 @@ test('main and companion renderer keep concrete pickup impacts and leave closed/
       );
     }
   }
+  // Once the competing duties have records, the wine warning is the first passive hint.
+  const wineOnly = reference(5850, [...wine, ...[14152, 14154, 14170, 14180].map((id) => [id, 4])]);
+  const passive = companionSnapshot(defaults(), catalog, wineOnly);
+  assert(!warning(passive.flow, 'enforcement-unaccepted-duties'));
+  assert.equal(passive.hints[0].type, 'flow-warning');
+  assert.match(passive.hints[0].title, /五仙花酿/);
   const closed = snapshot(5980, [...chief, [6261, 0]]);
   for (const compact of [false, true]) {
     const html = views.panel(closed, { compact });
-    assert.match(html, /平阳王家：接取条件已不满足/);
+    assert.match(html, /平阳王家：默认接取条件不满足/);
     assert.match(html, /进行中的平阳王家会在首座晋升正常结算时失败/);
     assert.match(
       warning(closed, 'chief-pickup-13511').closedWindowMessage,
@@ -444,7 +454,7 @@ test('any enforcement record closes only unaccepted pickup and preserves accepte
     ]);
     const row = warning(flow, enforcementId);
     assert(row?.deadlineReached, String(state));
-    assert.match(row.message, /接取窗口已关闭/);
+    assert.match(row.message, /震山龙授首的默认接取条件不再满足/);
     assert(!flow.changes.some((change) => change.id === enforcementId));
   }
   for (const state of [1, 2, 4]) {
@@ -517,7 +527,7 @@ test('accepted enforcement tasks keep their promotion failure warning until comp
       [13800],
     );
     assert.match(row.affectedTasks[0].name, /惩奸除恶/);
-    assert.match(row.affectedTasks[0].effect, /会失败/);
+    assert.match(row.affectedTasks[0].effect, /执法晋升相关结算可能使其失败/);
     assert.doesNotMatch(row.affectedTasks[0].effect, /没有证明|继续完成/);
     const change = flow.changes.find((entry) => entry.id === enforcementActiveId);
     assert.deepEqual(
@@ -593,20 +603,16 @@ test('main and compact progression views name the actual active failures before 
   });
   const flow = snapshot(5850, [...enforcementRows(), [13800, 1], [13801, 1], [12200, 1], [30150, 4]]);
   const row = warning(flow, enforcementActiveId);
-  assert.match(row.compactWarning, /惩奸除恶.*绝响难求.*晋升执法后会失败/);
+  assert.match(row.compactWarning, /惩奸除恶.*绝响难求.*晋升执法可能导致任务失败/);
   assert.doesNotMatch(row.compactWarning, /绮罗筵/);
   for (const compact of [false, true]) {
     const html = views.panel(flow, { compact });
     assert(html.includes(`data-flow-warning="${enforcementActiveId}"`));
-    assert.match(html, /惩奸除恶/);
-    assert.match(html, /绝响难求/);
-    assert.match(html, /正常结算.*失败/);
-    if (compact) {
-      const previews = [...html.matchAll(/<span class="flow-risk-preview">(.*?)<\/span>/gs)].map(
-        (match) => match[1],
-      );
-      assert(previews.some((preview) => /惩奸除恶.*绝响难求.*失败/s.test(preview)));
-    }
+    const previews = compact
+      ? [...html.matchAll(/<span class="flow-risk-preview">(.*?)<\/span>/gs)]
+      : [...html.matchAll(/<p class="flow-warning-message">(.*?)<\/p>/gs)];
+    assert(previews.some((match) => match[1] === row.compactWarning));
+    assert.match(html, /执法晋升相关结算可能使其失败/);
   }
 });
 
@@ -627,15 +633,17 @@ test('offline progression lookup retains the complete conditional task list with
     assert.equal(flow.warnings.length, 0);
     assert.equal(flow.changes.length, 0);
     const row = flow.guide.find((entry) => entry.id === enforcementActiveId);
-    assert.equal(row.affectedTasks.length, 10);
-    assert.match(row.warning, /仍在进行中/);
+    assert.deepEqual(row.affectedTasks.map((task) => task.questId), [
+      14152, 14153, 14154, 14170, 14180, 13800, 12200, 30140, 30150, 30360,
+    ]);
+    assert.match(row.warning, /下列进行中的任务.*执法晋升相关结算可能使它们失败/);
     for (const compact of [false, true]) {
       const html = views.panel(flow, { compact });
       const card = html.match(
         /<article[^>]*data-flow-rule="enforcement-active-quests"[\s\S]*?<\/article>/,
       )?.[0];
       assert(card, 'the offline guide renders its own conditional task card');
-      for (const name of ['惩奸除恶', '绝响难求', '绮罗筵', '慕艾的考验']) assert(card.includes(name));
+      for (const task of row.affectedTasks) assert(card.includes(task.name), task.name);
     }
   }
 });

@@ -172,25 +172,25 @@ test('weapon type conditions and learning targets use verified names without inv
   const { createItemStatViews } = await load,
     index = encyclopedia(),
     view = createItemStatViews({ esc, act });
-  for (const [id, type] of [
-    [314, '剑法'],
-    [324, '剑法'],
-    [317, '拳掌'],
-    [323, '拳掌'],
-    [330, '拳掌'],
+  for (const [id, type, skill, name, indexed] of [
+    [314, '剑法', 109, '天外飞仙剑', true],
+    [324, '剑法', 130, '云笈七绝剑', false],
+    [317, '拳掌', 430, '云笈七绝掌', false],
+    [323, '拳掌', 468, '大天魔手', false],
+    [330, '拳掌', 483, '琢玉手', true],
   ]) {
     const html = view.detail(
       index,
       index.entries.find((e) => e.id === 'item-' + id),
     );
     assert.ok(html.includes('兵器类型条件：' + type));
-    assert.match(html, /学习武学/);
     assert.doesNotMatch(html, /必须装备|需要装备|装备剑|装备拳套|学习后.{0,8}1级/);
-    if (id === 314) assert.match(html, /data-id="skill-109">天外飞仙剑<\/button>/);
-    if (id === 330) assert.match(html, /data-id="skill-483">琢玉手<\/button>/);
-    if (id === 324) {
-      assert.match(html, /学习武学：未收录武学/);
-      assert.doesNotMatch(html, /data-id="skill-130"/);
+    if (indexed) {
+      assert.match(html, new RegExp('学习武学：<button[^>]+data-id="skill-' + skill + '">' + name + '</button>'));
+    } else {
+      assert.ok(html.includes('关联武学：' + name + '</p>'));
+      assert.doesNotMatch(html, /学习武学：/);
+      assert.ok(!html.includes('data-id="skill-' + skill + '"'));
     }
   }
 });
@@ -199,13 +199,14 @@ test('skill level and inner cultivation checks retain named objects and unresolv
   const { createItemStatViews } = await load,
     index = encyclopedia(),
     view = createItemStatViews({ esc, act });
-  const html = view.detail(
-    index,
-    index.entries.find((e) => e.id === 'item-13866'),
-  );
+  const manual = index.entries.find((e) => e.id === 'item-13866');
+  const html = view.detail(index, manual);
   assert.match(html, /学习武学：<button[^>]+data-id="skill-866">五恒天经<\/button>/);
-  assert.match(html, /武学等级条件：<button[^>]+data-id="skill-885">五恒天经<\/button> · 判定条件待确认/);
-  assert.doesNotMatch(html, /至少|等于|达到|1 级|1级|未学习|武学编号|学习动作参数|资料参数/);
+  assert.match(html, /使用对象的<button[^>]+data-id="skill-885">五恒天经<\/button>（红色）低于1级/);
+  assert.doesNotMatch(html.replace('（红色）低于1级', ''), /至少|等于|达到|1\s*级|未学习|武学编号|学习动作参数|资料参数/);
+  const unresolved = view.detail(index, { ...manual, id: 'item-999999', gameId: 999999 });
+  assert.match(unresolved, /武学等级条件：<button[^>]+data-id="skill-885">五恒天经<\/button> · 判定条件待确认/);
+  assert.doesNotMatch(unresolved, /低于1级/);
   const inner = view.detail(
     index,
     index.entries.find((e) => e.id === 'item-307'),

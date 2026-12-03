@@ -7,6 +7,7 @@ const { createNpcProgressProjector } = require('../src/core/npc-progress.cjs');
 const world = require('../src/data/world-index.json');
 const game = require('../src/data/game-index.json');
 const contracts = require('../src/data/npc-interactions.json');
+const itemStats = require('../src/data/item-stats.json');
 const index = require('../src/core/game-data.cjs').encyclopedia();
 const renderer = (file) => import(pathToFileURL(path.join(__dirname, '../src/renderer', file)).href);
 const esc = (value) =>
@@ -21,7 +22,7 @@ const dependencies = {
   picture: (id) => `<img data-picture="${id}">`,
   qualityText: { name: (_, label) => esc(label) },
 };
-const project = createNpcProgressProjector({ world, game, contracts });
+const project = createNpcProgressProjector({ world, game, contracts, itemStats });
 const powers = { 2: 1000, 4: 0, 9: 0, 10: 0, 11: 0, 12: 0, 14: 0, 44: 100 };
 const metadata = (id, origin = 'live', quests = []) => ({
   map: 'LV_25_P',
@@ -78,13 +79,18 @@ test('gift preparation uses actual saved and live gates without promoting unread
   const { createGiftPicker } = await renderer('gift-picker.js');
   const picker = createGiftPicker(dependencies);
   const live = project(metadata(10016)).people[0];
-  assert.equal(live.gift.status, 'met');
+  assert.equal(live.gift.status, 'unknown');
+  assert.equal(live.ownPower.title, live.power.title);
+  const title = '赠礼境界：你' + live.ownPower.title + '，对方' + live.power.title;
+  assert.equal(live.gift.checks.find((c) => c.text === title).status, 'met');
+  assert.equal(live.gift.checks.find((c) => c.code === 'interaction-unverified').status, 'unknown');
   assert.match(
     picker.selection(index, 'person', { selectedId: live.id, progress: live, progressOrigin: 'live' }),
-    />可赠礼</,
+    />赠礼条件待核对：当前入口待确认</,
   );
   const saved = project(metadata(10016, 'saved')).people[0];
   assert.equal(saved.gift.status, 'unknown');
+  assert.equal(saved.gift.checks.find((c) => c.text.startsWith('赠礼境界待确认')).status, 'unknown');
   const html = picker.selection(index, 'person', {
     selectedId: saved.id,
     progress: saved,
@@ -99,7 +105,7 @@ test('gift preparation uses actual saved and live gates without promoting unread
   );
 });
 
-test('a story cap leads with the blocking reason and keeps the exact visible quest link', async () => {
+test('a reached story cap leads with qualified gift guidance and the exact visible quest link', async () => {
   const { createGiftPicker } = await renderer('gift-picker.js');
   const row = project(metadata(10047, 'saved', [{ id: 5066, step: 4 }])).people[0];
   assert.equal(row.friendship.cap, 20);
@@ -108,28 +114,23 @@ test('a story cap leads with the blocking reason and keeps the exact visible que
     progress: row,
     progressOrigin: 'saved',
   });
-  assert.match(html, /保存时暂不能赠礼：好感暂时上限 20/);
+  assert.match(html, /赠礼条件待核对：已达到剧情好感上限 20，赠礼情况待确认/);
   assert.match(html, /data-action="world-quest" data-id="quest-5062"/);
   assert.doesNotMatch(html, /data-id="quest-5091"|保存时可赠礼/);
   assert.match(html, /赠礼境界待确认/);
 });
 
-test('duel cards open gift preparation for their exact person, while missing gift entries stay unavailable', async () => {
+test('duel cards plan gifts for the exact person and qualify an undeclared Gift entry', async () => {
   const { createNpcProgressViews } = await renderer('npc-progress-views.js');
   const views = createNpcProgressViews({ ...dependencies, richText: esc });
   const result = project(metadata(10016));
   let html = views.page(result, { tab: 'remaining' });
   assert.match(html, /data-action="journey-gift-dialog" data-id="npc-10016">准备赠礼/);
-  const changed = structuredClone(result);
-  for (const row of changed.people)
-    row.gift = { status: 'unmet', checks: [{ status: 'unmet', text: '暂无常规赠礼入口' }] };
-  // Projected lists contain the same person, but keep this check valid after serialization too.
-  for (const key of ['remaining', 'learning', 'locked', 'cleared'])
-    for (const row of changed[key])
-      row.gift = { status: 'unmet', checks: [{ status: 'unmet', text: '暂无常规赠礼入口' }] };
-  html = views.page(changed, { tab: 'remaining' });
-  assert.doesNotMatch(html, /data-action="journey-gift-dialog"/);
-  assert.match(html, /赠礼：暂无入口/);
+  const undeclared = project(metadata(8500));
+  assert.equal(undeclared.people[0].gift.checks.find((c) => c.code === 'interaction-not-declared').status, 'unknown');
+  html = views.page(undeclared, { tab: 'remaining' });
+  assert.match(html, /赠礼：固定资料无常规入口，当前情况待确认/);
+  assert.match(html, /data-action="journey-gift-dialog" data-id="npc-8500">准备赠礼/);
 });
 
 test('companion gift summaries retain exact links and quantities with one follow-through entry', async () => {

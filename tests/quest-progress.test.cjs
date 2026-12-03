@@ -147,6 +147,26 @@ test('saved flow, task hover target and codex share counters; historical task ro
     !flow.advice.some((row) => row.id === 'early-wudang-boars'),
     'accepted hunt does not repeat pickup advice',
   );
+  const rootOnlyMetadata = enrich(
+    readMetadata(
+      syntheticSave({
+        full: true,
+        quests: [
+          { id: 5230, step: 4 },
+          { id: 14065, step: 1 },
+        ],
+      }),
+      { details: true },
+    ),
+  );
+  const rootOnlyFlow = flowSnapshot(
+    { referenceMode: 'latest', goals: [] },
+    { ...reference, metadata: rootOnlyMetadata },
+  );
+  assert(
+    rootOnlyFlow.advice.some((row) => row.id === 'early-wudang-boars'),
+    'root-only boar record without an active counter step keeps the pre-promotion deadline advice',
+  );
   assert(
     flow.guide.some((row) => row.id === 'early-wudang-boars'),
     'full guide remains queryable',

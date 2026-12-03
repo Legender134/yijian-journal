@@ -281,10 +281,13 @@ test('wooden sword codex connects house pickup and later return while preserving
   assert.equal(acquisitionRoutes.length, 1);
   const route = acquisitionRoutes[0];
   assert.equal(route.questId, 5351);
-  assert.match(route.detail, /江吟风故居.*已归还.*六派共议.*补拿.*天佛窟归来.*墓前.*自动归还/);
-  assert.match(route.uncertainty, /精确拾取窗口.*未可靠识别.*背包没有.*不能证明.*不据旧版/);
-  assert.equal(route.sources.length, 4);
-  assert(route.sources.every((row) => row.id.startsWith('flow:') && row.date && row.version));
+  assert.match(route.detail, /江吟风故居.*已归还可跳过.*拾取入口受前往少林的相关进度影响.*天佛窟归来后持剑回墓前.*留意归还剧情/);
+  assert.match(route.uncertainty, /背包没有木剑不能证明未拿过或已错过.*过场请求增加好感.*数值变化和结局仍受游戏状态影响/);
+  assert.deepEqual(route.sources.map((s) => s.id), [
+    'flow:xiaotongWoodenGame', 'flow:flow062WoodenOld', 'flow:flow062WoodenXuEarly',
+    'flow:flow062XiaotongHetu', 'flow:flow062XiaotongXu',
+  ]);
+  assert(route.sources.slice(1).every((row) => row.date && row.version));
   const { createGameViews } = await import('../src/renderer/game-views.js');
   const esc = (value) =>
     String(value ?? '').replace(
@@ -327,15 +330,15 @@ test('Chenghuang Yufeng item route distinguishes formation from conditional comb
   assert.equal(item.name, '乘黄御风');
   assert.equal(acquisitionRoutes.length, 1);
   assert.equal(acquisitionRoutes[0].questId, 8499);
-  assert.match(
-    acquisitionRoutes[0].detail,
-    /另存.*燕未还.*荀杳杳.*三人赴战.*多人赴战.*自由组队.*第二战.*并非/,
-  );
-  assert.match(acquisitionRoutes[0].uncertainty, /两位2025.*24回合.*当前.*未实测.*不保证/);
-  assert.equal(acquisitionRoutes[0].sources.length, 2);
-  assert(
-    acquisitionRoutes[0].sources.every((row) => row.date && row.version && row.url.startsWith('https://')),
-  );
+  const route = acquisitionRoutes[0];
+  assert.match(route.detail, /三人和孤身路线均可留意乘黄御风.*燕未还、荀杳杳协战.*孤身另多五转洗髓丹/);
+  assert.match(route.detail, /第二战须在白惟一行动计数达到24、自动胜利之前击败他，才能取得其掉落/);
+  assert.match(route.uncertainty, /白惟一自身行动计数，不是全队累计行动次数.*自动胜利与击败掉落分开结算/);
+  assert.deepEqual(route.sources.map((s) => s.id), [
+    'flow:changshengBattleGame', 'flow:flow062FormationXu', 'flow:biliChangshengChoice',
+  ]);
+  assert(route.sources.every((row) => row.version && row.url.startsWith('https://')));
+  assert(route.sources.slice(1).every((row) => row.date));
   assert.deepEqual(raw, before);
 });
 
@@ -358,7 +361,9 @@ test('golden scorpion codex shares the task cave route without changing native i
   assert.equal(acquisitionRoutes[0].uncertainty, material.uncertainty);
   assert.equal(acquisitionRoutes[0].placeId, 'place-75');
   assert.equal(acquisitionRoutes[0].kind, 'combat');
-  assert.equal(new Set(acquisitionRoutes[0].sources.map((row) => row.author)).size, 2);
+  const sources = acquisitionRoutes[0].sources;
+  assert.deepEqual(sources.filter((s) => s.author).map((s) => s.author), ['虚饮茶', '宋确']);
+  assert(sources.some((s) => s.id === 'flow:material-scorpion-game' && s.version === 'Build 21798996'));
   assert.deepEqual(raw, before);
 });
 

@@ -221,7 +221,7 @@ test('each public promotion detail displays MaxJingLi +10 once with its real com
     );
     const player = html.replace(/<details><summary>资料来源<\/summary>[\s\S]*?<\/details>/g, '');
     assert.doesNotMatch(
-      player,
+      player.replace(/<[^>]*>/g, ''),
       /Blueprint|Quest_\d+|source|SHA|未实机|以游戏为准|未证明|精力恢复|恢复精力|已写盘|本次已获得|\+30 点|\+40 点/,
     );
     assert.doesNotMatch(

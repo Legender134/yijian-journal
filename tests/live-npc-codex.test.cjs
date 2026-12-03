@@ -92,9 +92,9 @@ test('NPC codex renders one live quest cohort and never labels saved holdings as
   assert.match(html, /好感 60/);
   assert.match(html, /现场：已完成/);
   assert.doesNotMatch(html, /存档：进行中/);
-  assert.match(html, />符合偏好的物品 · \d+ 种 · 金色起</);
-  assert.doesNotMatch(html, />背包中的礼物</);
-  assert.match(html, /私物已清空/);
+  assert.match(html, />偏好及特殊礼物 · \d+ 种 · 金色起</);
+  assert.doesNotMatch(html, />背包中|99 件/);
+  assert.match(html, /暂无可取私物/);
   assert.doesNotMatch(html, />现场更新</, 'per-person details do not repeat the page reading basis');
   const fixed = views.detail(index, wei.id, 1, saved);
   assert.match(fixed, /存档：进行中/);
@@ -150,8 +150,12 @@ test('NPC gift suggestions respect observed quality and gate without inventing a
   };
   const gifts = (html) => html.match(/<details class="detail-block person-gifts"[\s\S]*?<\/details>/)[0];
   let progress = project(metadata);
-  assert.equal(progress.people[0].gift.status, 'met');
-  assert.equal(progress.people[0].gift.minimumQuality, '金');
+  const person = progress.people[0];
+  assert.equal(person.gift.status, 'unknown');
+  assert.equal(person.gift.checks.find((c) => c.code === 'interaction-unverified').status, 'unknown');
+  assert.equal(person.ownPower.title, person.power.title);
+  assert.equal(person.gift.checks.find((c) => c.text.startsWith('赠礼境界：')).status, 'met');
+  assert.equal(person.gift.minimumQuality, '金');
   const live = { origin: 'live', metadata: { quests: [] } };
   const render = (p = progress, ref = live) =>
     gifts(views.detail(index, jiang.id, 1, null, [], '', false, {}, 0, {}, '', p, ref));
@@ -176,7 +180,7 @@ test('NPC gift suggestions respect observed quality and gate without inventing a
       ],
     },
   });
-  assert.match(html, /背包中的偏好物品 · 1 种 · 金色起/);
+  assert.match(html, /背包中 · 1 种 · 金色起/);
   assert.match(html, /2 件/);
   for (const counts of [
     [2, 3],
@@ -202,7 +206,7 @@ test('NPC gift suggestions respect observed quality and gate without inventing a
     'blocked NPC does not invite a per-item gift',
   );
   html = render(null);
-  assert.match(html, /符合偏好的物品/);
+  assert.match(html, /偏好及特殊礼物/);
   assert.doesNotMatch(html, /色起|可送礼物/);
   const notice = '现场更新暂停 · 暂按最近保存显示';
   const fallback = views.detail(index, jiang.id, 1, null, [], '', false, {}, 0, {}, '', null, null, notice);

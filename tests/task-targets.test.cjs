@@ -1150,7 +1150,7 @@ test('reviewed description instructions restore current destinations and exclude
   assert.match(projector.project(quest(12412), { money: 3000 }).nextAction, /程家村.*陆博枭.*比棋/);
   assert.match(projector.project(quest(12412), { money: 3000 }).conditionHint, /还需 1 文/);
   assert(!projector.project(quest(12412), { money: 3001 }).conditionHint);
-  assert.match(project(quest(5068)).nextAction, /好感提升至20以上/);
+  assert.match(project(quest(5068)).nextAction, /赠礼将卫霍好感提升至20，再与他切磋取酒；精力不足可休息/);
   assert.match(project(quest(11279)).nextAction, /若他已在队伍.*离队/);
   assert.match(project(quest(21282)).nextAction, /入夜后.*知客僧/);
 });

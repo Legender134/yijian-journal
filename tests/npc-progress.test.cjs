@@ -5,13 +5,22 @@ const { createNpcProgressProjector } = require('../src/core/npc-progress.cjs');
 const world = require('../src/data/world-index.json');
 const game = require('../src/data/game-index.json');
 const contracts = require('../src/data/npc-interactions.json');
+const itemStats = require('../src/data/item-stats.json');
 const make = (extra = {}) =>
   createNpcProgressProjector({
     world,
     game,
+    itemStats,
     contracts: { ...contracts, friendlyLimits: { Compare: 20 }, ...extra },
   });
 const project = make();
+function checkStatus(gate, prefix) {
+  const check = gate.checks.find((row) => row.text.startsWith(prefix));
+  assert.ok(check, 'Missing check: ' + prefix);
+  return check.status;
+}
+const hasGuildExemption = (skill) =>
+  skill.checks.some((c) => c.status === 'met' && c.text === '武学点消耗 0（门派免费请教）');
 test('live gift title gap, vigor boundaries and useful life-skill floor are distinct gates', () => {
   const input = metadata([npc(10016, { attributes: { 27: 0.8 }, inventory: [{ id: 100034, count: 1 }] })]);
   const powers = (health) => ({ 9: 0, 10: 0, 14: 0, 11: 0, 12: 0, 2: health, 4: 0 });
@@ -20,13 +29,18 @@ test('live gift title gap, vigor boundaries and useful life-skill floor are dist
   input.combat.npcStates[0].attributes = { ...input.combat.npcStates[0].attributes, ...powers(2000) };
   let row = project(input).people[0];
   assert.equal(row.gift.status, 'unmet', 'two title levels above player blocks the proved gift gate');
-  assert.match(row.gift.checks.find((r) => /赠礼境界/.test(r.text)).text, /相差两阶/);
+  const title = row.gift.checks.find((r) => /赠礼境界/.test(r.text));
+  assert.equal(title.status, 'unmet');
+  assert.match(title.text, /相差两阶/);
   assert(
     !row.learning.some((r) => r.kind === 'life'),
     'teacher below native level 1 is not a useful consult',
   );
   input.combat.npcStates[0].attributes[2] = 1000;
-  assert.equal(project(input).people[0].gift.status, 'met', 'one title level passes this gate');
+  row = project(input).people[0];
+  assert.equal(checkStatus(row.gift, '赠礼境界：'), 'met', 'one title level passes the title check');
+  assert.equal(checkStatus(row.gift, '当前入口待确认'), 'unknown');
+  assert.equal(row.gift.status, 'unknown');
   for (const [vigor, status] of [
     [4, 'unmet'],
     [5, 'unknown'],
@@ -34,11 +48,14 @@ test('live gift title gap, vigor boundaries and useful life-skill floor are dist
     [10, 'met'],
   ]) {
     input.combat.player.attributes[44] = vigor;
-    assert.equal(project(input).people[0].compare.status, status);
+    const compare = project(input).people[0].compare;
+    assert.equal(checkStatus(compare, '精力'), status);
+    assert.equal(compare.status, vigor < 5 ? 'unmet' : 'unknown');
   }
   delete input.combat.origin;
   input.combat.player.attributes[44] = 100;
   row = project(input).people[0];
+  assert.equal(checkStatus(row.gift, '赠礼境界待确认'), 'unknown');
   assert.equal(row.gift.status, 'unknown', 'saved base values do not determine current gift title');
 });
 const npc = (id, extra = {}) => ({
@@ -68,6 +85,25 @@ const metadata = (npcs = [], quests = [], extra = {}) => ({
     npcStates: npcs,
   },
   ...extra,
+});
+
+test('a missing raw Compare threshold stays unknown while live vigor can independently block Compare', () => {
+  assert.equal(contracts.compare.basis, 'raw');
+  const partial = make({ friendlyLimits: {} });
+  const input = metadata([npc(10016, { rawFriendliness: 70, inventory: [{ id: 100034, count: 1 }] })]);
+  input.combat.origin = 'live';
+  for (const [vigor, status] of [[100, 'unknown'], [4, 'unmet']]) {
+    input.combat.player.attributes[44] = vigor;
+    const data = partial(input);
+    const compare = data.people[0].compare;
+    assert.deepEqual(
+      compare.checks.filter((c) => c.text.startsWith('比武好感')).map((c) => [c.status, c.text]),
+      [['unknown', '比武好感门槛待确认']],
+    );
+    assert.equal(compare.status, status);
+    assert.equal(checkStatus(compare, vigor === 4 ? '精力不足' : '精力充足'), vigor === 4 ? 'unmet' : 'met');
+    assert.deepEqual(data.locked.map((row) => [row.npcId, row.restriction.operation]), vigor === 4 ? [[10016, '比武']] : []);
+  }
 });
 
 test('remaining private inventory is actual state, distinct from equipment, ownership and unknown NPCs', () => {
@@ -100,6 +136,7 @@ test('remaining private inventory is actual state, distinct from equipment, owne
   assert.equal(woodcutter.remainingItems[0].owned, 1, 'owning another copy does not clear this NPC');
   assert.equal(woodcutter.remainingItems[0].important, true);
   assert.equal(woodcutter.remainingItems[1].count, 5, 'multiple private stacks count as one item kind');
+  assert.deepEqual(woodcutter.unknownItems.map((item) => [item.id, item.count, item.hasZeroCount]), [[100, 0, true]]);
   assert.equal(woodcutter.collection, 'remaining');
   assert(result.cleared.some((row) => row.npcId === 10047));
   assert(!result.cleared.some((row) => row.npcId === 5003), 'unrecorded teacher is not completed');
@@ -108,57 +145,42 @@ test('remaining private inventory is actual state, distinct from equipment, owne
   assert.equal(project({ combat: { ...input.combat, format: 13 } }).available, false);
 });
 
-test('story caps use the first unmet lock in order and block only interactions above the effective cap', () => {
+test('ordered story caps qualify gifts while Compare uses raw affinity', () => {
   const saved = npc(10047, { rawFriendliness: 90, inventory: [{ id: 100034, count: 1 }] });
-  let row = project(metadata([saved])).people[0];
-  assert.equal(row.friendship.value, 0);
-  assert.equal(
-    row.compare.status,
-    'met',
-    'Compare uses raw friendship, not the story-capped consultation value',
-  );
-  assert(row.gift.checks.some((check) => check.id === 5066));
-  row = project(metadata([saved], [{ id: 5066, step: 4 }])).people[0];
-  assert.equal(row.friendship.cap, 20);
-  assert.equal(row.compare.status, 'met', '20 cap does not block a 20 threshold');
-  assert.equal(row.gift.status, 'unmet', 'do not waste more gifts at a locked cap');
-  assert(row.gift.checks.some((check) => check.id === 5091));
-  row = project(
-    metadata(
-      [saved],
-      [
-        { id: 5066, step: 4 },
-        { id: 5091, step: 4 },
-      ],
-    ),
-  ).people[0];
-  assert.equal(row.friendship.cap, 60);
-  row = project(
-    metadata(
-      [saved],
-      [
-        { id: 5066, step: 4 },
-        { id: 5091, step: 4 },
-        { id: 14301, step: 4 },
-      ],
-    ),
-  ).people[0];
-  assert.equal(row.friendship.cap, 100);
-  assert.equal(row.friendship.value, 90);
+  for (const [completed, cap, nextQuest] of [
+    [[], 0, 5066],
+    [[5066], 20, 5091],
+    [[5066, 5091], 60, 14301],
+    [[5066, 5091, 14301], 100, null],
+  ]) {
+    const row = project(metadata([saved], completed.map((id) => ({ id, step: 4 })))).people[0];
+    assert.equal(row.friendship.cap, cap);
+    assert.equal(row.friendship.value, Math.min(90, cap));
+    assert.equal(checkStatus(row.compare, '比武好感 20（当前 90）'), 'met');
+    assert.equal(checkStatus(row.compare, '精力待确认'), 'unknown');
+    assert.equal(checkStatus(row.compare, '当前入口待确认'), 'unknown');
+    assert.equal(row.compare.status, 'unknown');
+    assert.equal(row.gift.status, 'unknown');
+    const capCheck = row.gift.checks.find((c) => c.code === 'friendship-cap');
+    if (nextQuest !== null) {
+      assert.equal(row.friendship.checks.find((c) => c.id === nextQuest).status, 'unmet');
+      assert.equal(capCheck.status, 'unknown');
+      assert.equal(capCheck.text, '已达到剧情好感上限 ' + cap + '，赠礼情况待确认');
+    } else assert.equal(capCheck, undefined);
+  }
   const incomplete = metadata([saved]);
   delete incomplete.quests;
-  row = project(incomplete).people[0];
+  const row = project(incomplete).people[0];
   assert.equal(
     row.friendship.value,
     null,
     'failed quest parsing is different from a complete collection with missing keys',
   );
-  assert.equal(
-    row.compare.status,
-    'met',
-    'the raw Compare gate does not depend on unresolved consultation caps',
-  );
-  assert.equal(project(metadata([npc(10047, { rawFriendliness: 0 })])).people[0].compare.status, 'unmet');
+  assert.equal(checkStatus(row.compare, '比武好感 20（当前 90）'), 'met');
+  assert.equal(row.compare.status, 'unknown');
+  const low = project(metadata([npc(10047, { rawFriendliness: 0 })])).people[0].compare;
+  assert.equal(checkStatus(low, '比武好感 20（当前 0）'), 'unmet');
+  assert.equal(low.status, 'unmet');
 });
 
 test('consultation compares saved life skills and learned martial arts, respecting real function and native exclusion', () => {
@@ -186,10 +208,13 @@ test('consultation compares saved life skills and learned martial arts, respecti
     'an already learned skill is not recommended again at the teacher level',
   );
   assert(jiang.learning.some((row) => row.id === 100 && row.threshold === 50));
-  assert(
-    result.people.find((row) => row.npcId === 10038).learning.every((row) => row.status === 'unmet'),
-    'having a skill does not create a consultation menu',
-  );
+  const noConsult = result.people.find((row) => row.npcId === 10038);
+  assert.equal(noConsult.consult.status, 'unknown');
+  assert(noConsult.learning.length > 0);
+  for (const candidate of noConsult.learning) {
+    assert.equal(candidate.checks.find((c) => c.code === 'interaction-not-declared').status, 'unknown');
+    assert.equal(candidate.status, 'unknown');
+  }
   const filtered = make({
     skills: {
       ...contracts.skills,
@@ -198,7 +223,10 @@ test('consultation compares saved life skills and learned martial arts, respecti
     },
   });
   result = filtered(input);
-  assert(!result.people[0].learning.some((row) => row.kind === 'martial'));
+  const martial = result.people.find((p) => p.npcId === 10016).learning.filter((row) => row.kind === 'martial');
+  assert.deepEqual(martial.map((row) => row.id), [101]);
+  assert.equal(martial[0].status, 'unknown');
+  assert(martial[0].checks.some((c) => c.status === 'unknown' && c.text.endsWith('的请教资格待确认')));
   const missing = metadata([npc(10016, { attributes: { 65: 3 }, skills: [] })]);
   delete missing.combat.player.attributes[65];
   assert.equal(
@@ -208,7 +236,7 @@ test('consultation compares saved life skills and learned martial arts, respecti
   );
 });
 
-test('proved guild-free martial consultation stays ready with zero or unread skill points and shows its cost', async () => {
+test('proved guild-free cost accepts zero points and keeps an unread balance uncertain', async () => {
   const { createNpcProgressViews } = await import('../src/renderer/npc-progress-views.js');
   const view = createNpcProgressViews({ esc: String, act: (_action, label) => label });
   const input = metadata(
@@ -216,23 +244,30 @@ test('proved guild-free martial consultation stays ready with zero or unread ski
     [{ id: 5218, step: 4 }],
   );
   input.combat.player.skillPoints = 0;
-  let data = project(input);
-  const skill = data.people[0].learning.find((row) => row.id === 700);
-  assert.equal(skill.status, 'met', 'green Wudang movement is free after the first completed promotion');
-  assert(skill.checks.some((check) => check.status === 'met' && /消耗 0/.test(check.text)));
-  assert.match(view.person(data.people[0]), /武学点消耗 0（门派免费请教）/);
-  assert.match(view.page(data, { tab: 'learning', filters: ['ready'] }), /data-npc-progress-card="5007"/);
-  Object.defineProperty(input.combat.player, 'skillPoints', {
-    get() {
-      throw Error('A proved zero cost must not read unavailable skill points');
-    },
-  });
-  data = project(input);
-  assert.equal(data.people[0].learning.find((row) => row.id === 700).status, 'met');
+  const saved = project(input);
+  const skill = saved.people[0].learning.find((row) => row.id === 700);
+  assert.equal(skill.status, 'unknown');
+  assert(hasGuildExemption(skill));
+  assert.match(view.person(saved.people[0]), /武学点消耗 0（门派免费请教）/);
+  input.combat.origin = 'live';
+  const options = { tab: 'learning', filters: ['ready'] };
+  assert.match(view.page(project(input), options), /data-npc-progress-card="5007"/);
+  delete input.combat.player.skillPoints;
+  const unread = project(input);
+  const candidate = unread.people[0].learning.find((row) => row.id === 700);
+  assert(hasGuildExemption(candidate));
+  assert.equal(checkStatus(candidate, '当前武学点待确认'), 'unknown');
+  assert.equal(candidate.status, 'unknown');
+  assert.doesNotMatch(view.page(unread, options), /data-npc-progress-card="5007"/);
 });
 
 test('guild-free quality follows only the consecutive step-4 prefix and the target NPC guild', () => {
   const sequence = [5218, 5317, 5323, 5748, 5858];
+  function assertCost(row, free, message) {
+    assert.equal(row.status, 'unknown', message);
+    assert.equal(hasGuildExemption(row), free, message);
+    if (!free) assert.equal(checkStatus(row, '武学点 0，基础消耗 400'), 'unknown', message);
+  }
   for (let length = 0; length <= sequence.length; length++) {
     for (let grade = 1; grade <= 6; grade++) {
       const projector = make({ skills: { 700: { ...contracts.skills[700], grade } } });
@@ -242,11 +277,7 @@ test('guild-free quality follows only the consecutive step-4 prefix and the targ
       );
       input.combat.player.skillPoints = 0;
       const row = projector(input).people[0].learning.find((row) => row.id === 700);
-      assert.equal(
-        row.status,
-        length > 0 && grade <= length + 1 ? 'met' : 'unknown',
-        `prefix ${length}, grade ${grade}`,
-      );
+      assertCost(row, length > 0 && grade <= length + 1, `prefix ${length}, grade ${grade}`);
     }
   }
   const input = metadata([npc(5007, { skills: [{ id: 700, level: 8 }] })]);
@@ -258,7 +289,7 @@ test('guild-free quality follows only the consecutive step-4 prefix and the targ
     sequence.map((id) => ({ id, step: id === 5218 ? 5 : 4 })),
   ]) {
     input.quests = quests;
-    assert.equal(project(input).people[0].learning[0].status, 'unknown');
+    assertCost(project(input).people[0].learning[0], false);
   }
   input.quests = [
     { id: 5218, step: 4 },
@@ -267,29 +298,17 @@ test('guild-free quality follows only the consecutive step-4 prefix and the targ
     { id: 5858, step: 4 },
   ];
   const higherGrade = make({ skills: { 700: { ...contracts.skills[700], grade: 3 } } });
-  assert.equal(
-    higherGrade(input).people[0].learning[0].status,
-    'unknown',
-    'later quests cannot fill a middle gap',
-  );
-  assert.equal(
-    project(input).people[0].learning[0].status,
-    'met',
-    'a later gap preserves the completed prefix',
-  );
+  assertCost(higherGrade(input).people[0].learning[0], false, 'later quests cannot fill a middle gap');
+  assertCost(project(input).people[0].learning[0], true, 'a later gap preserves the completed prefix');
   input.quests = sequence.map((id) => ({ id, step: 4 }));
   input.combat.player.guildId = 1;
   input.combat.npcStates[0].id = 10016;
-  assert.equal(
-    project(input).people[0].learning[0].status,
-    'unknown',
-    'the player guild does not exempt a guild-0 teacher',
-  );
+  assertCost(project(input).people[0].learning[0], false, 'the player guild does not exempt a guild-0 teacher');
   const missingGuild = make({ people: { 5007: {} } });
   input.combat.npcStates[0].id = 5007;
-  assert.equal(missingGuild(input).people[0].learning[0].status, 'unknown');
+  assertCost(missingGuild(input).people[0].learning[0], false, 'unknown target guild');
   const missingGrade = make({ skills: { 700: { ...contracts.skills[700], grade: undefined } } });
-  assert.equal(missingGrade(input).people[0].learning[0].status, 'unknown');
+  assertCost(missingGrade(input).people[0].learning[0], false, 'unknown skill grade');
 });
 
 test('guild-free cost never bypasses affinity, vigor, skill requirements or a missing consult menu', () => {
@@ -299,26 +318,41 @@ test('guild-free cost never bypasses affinity, vigor, skill requirements or a mi
   );
   input.combat.player.skillPoints = 0;
   input.combat.npcStates[0].rawFriendliness = 49;
-  assert.equal(project(input).people[0].learning[0].status, 'unmet');
+  const lowAffinity = project(input).people[0].learning[0];
+  assert(hasGuildExemption(lowAffinity));
+  assert.equal(checkStatus(lowAffinity, '好感 50（当前 49）'), 'unmet');
+  assert.equal(lowAffinity.status, 'unmet');
   input.combat.npcStates[0].rawFriendliness = 50;
   input.combat.player.attributes[44] = 29;
-  assert.equal(project(input).people[0].learning[0].status, 'unmet');
+  assert.equal(checkStatus(project(input).people[0].learning[0], '精力待确认'), 'unknown');
+  input.combat.origin = 'live';
+  const lowVigor = project(input).people[0].learning[0];
+  assert.equal(checkStatus(lowVigor, '精力不足'), 'unmet');
+  assert.equal(lowVigor.status, 'unmet');
   input.combat.player.attributes[44] = 40;
-  assert.equal(project(input).people[0].learning[0].status, 'unknown');
+  const conditional = project(input).people[0].learning[0];
+  assert.equal(checkStatus(conditional, '精力 40'), 'unknown');
+  assert.equal(conditional.status, 'unknown');
   input.combat.player.attributes[44] = 100;
   const required = make({
     skills: { 700: { ...contracts.skills[700], requirements: [{ type: 'PreQuest', id: 999999, value: 4 }] } },
   });
-  assert.equal(required(input).people[0].learning[0].status, 'unmet');
+  const prerequisite = required(input).people[0].learning[0];
+  assert.equal(prerequisite.checks.find((c) => c.id === 999999).status, 'unmet');
+  assert.equal(prerequisite.status, 'unmet');
   const noMenu = createNpcProgressProjector({
     world: {
       ...world,
       people: world.people.map((person) => (person.gameId === 5007 ? { ...person, functions: [] } : person)),
     },
     game,
+    itemStats,
     contracts,
   });
-  assert.equal(noMenu(input).people[0].learning[0].status, 'unmet');
+  const undeclared = noMenu(input).people[0].learning[0];
+  assert.equal(undeclared.checks.find((c) => c.code === 'interaction-not-declared').status, 'unknown');
+  assert(hasGuildExemption(undeclared));
+  assert.equal(undeclared.status, 'unknown');
 });
 
 test('hidden saved locations remain blocked leads, never a claim of death or permanent route loss', () => {
@@ -389,11 +423,11 @@ test('gift quality boundaries and private stack count are directly usable by the
   const { createNpcProgressViews } = await import('../src/renderer/npc-progress-views.js');
   const view = createNpcProgressViews({ esc: String, act: (_a, label) => label });
   const data = project(metadata([npc(10038, { inventory: [{ id: 100034, count: 3 }] })]));
-  const summary = view.page(data).match(/<summary>([\s\S]*?)<\/summary>/)[1];
+  const summary = view.page(data).match(/data-npc-progress-card="10038"[^>]*><summary>([\s\S]*?)<\/summary>/)[1];
   assert.match(summary, /寒铁.*×3/);
 });
 
-test('learning summary prioritizes currently available arts while retaining other restrictions in details', async () => {
+test('learning summary prioritizes an unconfirmed candidate while retaining known restrictions in details', async () => {
   const { createNpcProgressViews } = await import('../src/renderer/npc-progress-views.js');
   const view = createNpcProgressViews({ esc: String, act: (_action, label) => label });
   const projector = createNpcProgressProjector({
@@ -427,7 +461,7 @@ test('learning summary prioritizes currently available arts while retaining othe
   let data = projector(input);
   assert.deepEqual(
     data.people[0].learning.map((row) => row.status),
-    ['unmet', 'unmet', 'met'],
+    ['unmet', 'unmet', 'unknown'],
   );
   const before = structuredClone(data);
   const html = view.page(data, { tab: 'learning' });
@@ -436,7 +470,7 @@ test('learning summary prioritizes currently available arts while retaining othe
   assert.doesNotMatch(summary, /合成功法1|合成功法2|好感 90/);
   const details = view.person(data.people[0], true);
   assert(details.indexOf('合成功法3') < details.indexOf('合成功法1'));
-  assert.match(details, /合成功法1.*好感 90.*合成功法2/s);
+  assert.match(details, /合成功法1.*好感 90（当前 50）.*合成功法2.*好感 90（当前 50）/s);
   assert.deepEqual(data, before, 'presentation cannot reorder or modify shared progress');
   input.combat.npcStates[0].rawFriendliness = 30;
   data = projector(input);
@@ -461,9 +495,15 @@ test('expanded learning retains satisfied affinity and point costs without addin
     },
   });
   const input = metadata([npc(1, { attributes: { 27: 3 }, skills: [{ id: 1, level: 1 }] })]);
+  const savedLife = projector(input).people[0].learning.find((item) => item.kind === 'life');
+  assert.equal(savedLife.levelSource, 'saved-base');
+  assert(!savedLife.checks.some((check) => check.text.startsWith('好感 30')));
+  input.combat.origin = 'live';
   const data = projector(input);
   const row = data.people[0];
-  assert.equal(row.learning.find((item) => item.kind === 'life').status, 'met');
+  const life = row.learning.find((item) => item.kind === 'life');
+  assert.equal(life.status, 'unknown');
+  assert.equal(checkStatus(life, '好感 30（当前 70）'), 'met');
   const cost = row.learning
     .find((item) => item.kind === 'martial')
     .checks.find((check) => /基础消耗/.test(check.text));
@@ -473,9 +513,9 @@ test('expanded learning retains satisfied affinity and point costs without addin
     .match(/<details class="npc-progress-card"[\s\S]*?<summary>([\s\S]*?)<\/summary>/)[1];
   assert.doesNotMatch(summary, /好感|基础消耗|精力充足/);
   const details = view.person(row, true);
-  assert.match(details, /锻造.*?好感 30/s, 'a ready life skill still exposes its threshold after expansion');
+  assert.match(details, /锻造.*?好感 30（当前 70）/s);
   assert.match(details, /比武：.*?好感 20/s);
-  assert(details.includes(cost.text), 'ready martial arts retain their known point cost');
+  assert(details.includes(cost.text), 'martial candidates retain their known point cost');
   assert.doesNotMatch(details, /精力充足/);
   assert.equal((details.match(/好感 10/g) || []).length, 1, 'the common consult gate appears once');
 });
@@ -503,12 +543,17 @@ test('NPC details show shared story blockers once and the locked summary exposes
   }
   assert.match(html, /暂时上限/);
   assert.match(html, /比武|请教/);
-  assert.equal(row.compare.status, 'met', 'raw affinity may permit compare while gifts are story-capped');
+  assert.equal(checkStatus(row.compare, '比武好感 20（当前 90）'), 'met');
+  assert.equal(row.compare.status, 'unknown');
+  assert.equal(row.friendship.value, 0);
+  assert.equal(row.gift.checks.find((c) => c.code === 'friendship-cap').status, 'unknown');
+  assert.equal(row.gift.status, 'unknown');
+  assert.equal(row.restriction.operation, '请教');
   const card = view
     .page(data, { tab: 'locked' })
     .match(/data-npc-progress-card="[^\"]+"[\s\S]*?<summary>([\s\S]*?)<\/summary>/)[1];
-  assert.match(card, /npc-progress-blocker.*好感暂时上限/s);
-  assert.match(html, /私物还剩/);
+  assert.match(card, /npc-progress-blocker">请教：好感 50（当前 0）/);
+  assert.match(html, /剩余私物 1 种/);
 });
 
 test('actionable opponents and teachers rank ahead of nearby unresolved leads', () => {
@@ -521,11 +566,20 @@ test('actionable opponents and teachers rank ahead of nearby unresolved leads', 
   const unknownTeacher = npc(10047, { attributes: { 65: 3 }, rawFriendliness: 90 });
   const input = metadata([nearbyUnknown, unknownTeacher, ready]);
   delete input.quests;
+  const saved = project(input);
+  assert.equal(saved.remaining[0].npcId, 10038);
+  assert.equal(saved.learning[0].npcId, 10047);
+  input.combat.origin = 'live';
   const result = project(input);
   assert.equal(result.remaining[0].npcId, 10016);
   assert.equal(result.learning[0].npcId, 10016);
-  assert.equal(result.people.find((row) => row.npcId === 10047).learning[0].status, 'unknown');
-  assert.equal(result.people.find((row) => row.npcId === 10038).compare.status, 'unknown');
+  const teacher = result.people.find((row) => row.npcId === 10047);
+  assert.equal(teacher.friendship.value, null);
+  assert.equal(checkStatus(teacher.learning[0], '好感 30（剧情上限待确认）'), 'unknown');
+  assert.equal(teacher.learning[0].status, 'unknown');
+  const hidden = result.people.find((row) => row.npcId === 10038);
+  assert.equal(checkStatus(hidden.compare, '地图中暂未显示此人物'), 'unknown');
+  assert.equal(hidden.compare.status, 'unknown');
 });
 
 test('player backpack stacks sum without clearing remaining NPC loot; unknown ownership stays unknown', () => {
@@ -561,10 +615,15 @@ test('readiness, scene and unowned key-item filters retain search, unknowns and 
     [],
     { inventory: [{ id: 100073, count: 1 }] },
   );
-  const data = project(input);
-  const before = structuredClone(data);
   const cards = (html) =>
     [...html.matchAll(/data-npc-progress-card="(\d+)"/g)].map((match) => Number(match[1]));
+  const saved = view.page(project(input), { filters: ['ready'] });
+  assert.doesNotMatch(saved, /id="npc-progress-filter-ready"/);
+  assert.deepEqual(cards(saved), [10038, 10016]);
+  input.combat.origin = 'live';
+  const beforeInput = structuredClone(input);
+  const data = project(input);
+  const before = structuredClone(data);
   assert.deepEqual(cards(view.page(data, { filters: ['ready'] })), [10016]);
   assert.deepEqual(cards(view.page(data, { filters: ['nearby'] })), [10038]);
   assert.deepEqual(cards(view.page(data, { filters: ['missing'] })), [10038]);
@@ -574,6 +633,7 @@ test('readiness, scene and unowned key-item filters retain search, unknowns and 
   assert.match(noMatch, /data-action="npc-progress-filter" data-id="all"/);
   assert.match(noMatch, /value="江吟风"/);
   assert.deepEqual(data, before);
+  assert.deepEqual(input, beforeInput);
   delete input.inventory;
   const unknown = view.page(project(input), { filters: ['missing'] });
   assert.deepEqual(cards(unknown), []);
@@ -595,18 +655,24 @@ test('collapsed cards expose one actionable condition and current power, keeping
   assert.match(summary, /比武好感 20/);
   assert.doesNotMatch(summary, /比武：比武/);
   assert.doesNotMatch(summary, /精力不足/);
-  assert.match(html, /精力不足/);
+  assert.match(html, /精力待确认/);
+  assert.doesNotMatch(html, /精力不足/);
   const powers = { 9: 100, 10: 10, 14: 20, 11: 100, 12: 10, 2: 1000, 4: 800, 44: 100 };
   input.combat.origin = 'live';
+  const liveLow = view.page(project(input), { tab: 'locked' });
+  const lowSummary = liveLow.match(/data-npc-progress-card="10016"[^>]*><summary>([\s\S]*?)<\/summary>/)[1];
+  assert.match(lowSummary, /比武好感 20（当前 0）/);
+  assert.doesNotMatch(lowSummary, /精力不足/);
+  assert.match(liveLow, /精力不足（当前 0，至少 5）/);
   input.combat.player.attributes = powers;
   input.combat.npcStates[0].attributes = { ...powers, 2: 2000 };
   input.combat.npcStates[0].rawFriendliness = 70;
   const ready = view
     .page(project(input))
     .match(/data-npc-progress-card="[^\"]+"[\s\S]*?<summary>([\s\S]*?)<\/summary>/)[1];
-  assert.match(ready, /可比武/);
+  assert.match(ready, /比武：当前入口待确认/);
   assert.match(ready, /战力：你 \d+ \/ 对方 \d+/);
-  assert.doesNotMatch(ready, /必胜|胜率/);
+  assert.doesNotMatch(ready, /可比武|必胜|胜率/);
   delete input.combat.origin;
   assert.doesNotMatch(
     view
@@ -637,7 +703,7 @@ test('unowned key-item results preview the missing reward rather than already ow
   const summary = html.match(/data-npc-progress-card="[^\"]+"[\s\S]*?<summary>([\s\S]*?)<\/summary>/)[1];
   assert.match(summary, /data-id="item-100076"/);
   assert.doesNotMatch(summary, /data-id="item-100034"|data-id="item-100073"/);
-  assert.match(summary, /缺少 1 种/);
+  assert.match(summary, /背包无 1 种/);
   for (const id of [100034, 100073, 100076])
     assert.equal((html.match(new RegExp(`data-id="item-${id}"`, 'g')) || []).length, 1);
 });
@@ -655,23 +721,30 @@ test('three action filters intersect and saved/live labels follow the actual dat
   const saved = view.page(project(input), options);
   assert.deepEqual(
     [...saved.matchAll(/data-npc-progress-card="(\d+)"/g)].map((match) => Number(match[1])),
-    [10016],
+    [10016, 10038],
   );
   assert.match(saved, /data-npc-progress-origin="saved"/);
   assert.match(view.person(project(input).people[0], false, 'saved'), /data-npc-progress-origin="saved"/);
-  assert.match(saved, /保存时可比武|保存时的场景/);
-  assert.doesNotMatch(saved, /现在可比武|现在可请教/);
+  assert.match(saved, /保存时的场景/);
+  assert.match(saved, /保存时背包无重点/);
+  assert.doesNotMatch(saved, /id="npc-progress-filter-ready"|已知条件满足|现在可比武|现在可请教/);
   assert.deepEqual(input, before);
   input.combat.origin = 'live';
   const live = view.page(project(input), options);
+  assert.deepEqual(
+    [...live.matchAll(/data-npc-progress-card="(\d+)"/g)].map((match) => Number(match[1])),
+    [10016],
+  );
   assert.doesNotMatch(live, /data-npc-progress-origin="saved"|保存时可比武|保存时的场景/);
   assert.match(live, /当前场景/);
+  assert.match(live, /data-npc-progress-filter="ready" checked><span>已知条件满足/);
+  assert.match(live, /背包无重点私物/);
   assert.doesNotMatch(
     view.person(project(input).people[0], false, 'live'),
     /data-npc-progress-origin="saved"/,
   );
   delete input.combat.origin;
-  assert.match(view.page(project(input), options), /data-npc-progress-origin="saved"/);
+  assert.equal(view.page(project(input), options), saved);
 });
 
 test('restricted preview names the operation that actually caused inclusion, not an unrelated gift limit', async () => {
@@ -679,6 +752,8 @@ test('restricted preview names the operation that actually caused inclusion, not
   const view = createNpcProgressViews({ esc: String, act: (_action, label) => label });
   const input = metadata([npc(10016, { rawFriendliness: 100, attributes: { 65: 3 } })]);
   input.combat.player.attributes[44] = 20;
+  assert.deepEqual(project(input).locked, []);
+  input.combat.origin = 'live';
   const data = project(input);
   assert.equal(data.locked[0].restriction.operation, '请教');
   const html = view.page(data, { tab: 'locked' });
@@ -688,7 +763,7 @@ test('restricted preview names the operation that actually caused inclusion, not
   assert.match(html, /好感已满/);
 });
 
-test('same-level Qingxu can teach life experience before the configured maximum', () => {
+test('same-level Qingxu remains a life experience candidate below the configured maximum', () => {
   const { readNpcObservation } = require('../src/core/live-npc-state.cjs');
   const observedMetadata = (playerLevel, teacherLevel, friend = 100, vigor = 100) => {
     const now = 1792800000000;
@@ -748,18 +823,32 @@ test('same-level Qingxu can teach life experience before the configured maximum'
     const rows = life(input);
     assert.equal(rows.length, present ? 1 : 0, `${playerLevel}/${teacherLevel}`);
     if (present) {
-      assert.equal(rows[0].status, 'met');
-      assert.equal(rows[0].threshold, 10 * Math.trunc(teacherLevel));
+      const row = rows[0];
+      assert.equal(row.status, 'unknown');
+      assert.equal(row.threshold, 10 * Math.trunc(teacherLevel));
+      assert.equal(checkStatus(row, '好感 ' + row.threshold + '（当前 100）'), 'met');
+      assert.equal(checkStatus(row, '精力充足'), 'met');
+      assert.equal(row.checks.find((c) => c.code === 'interaction-unverified').status, 'unknown');
       assert(project(input).learning.some((row) => row.npcId === 5003));
     }
   }
-  assert.equal(life(observedMetadata(3, 3, 29))[0].status, 'unmet');
-  assert.equal(life(observedMetadata(3, 3, 30, 20))[0].status, 'unmet');
-  assert.equal(life(observedMetadata(3, 3, 30, 40))[0].status, 'unknown');
-  assert.equal(life(observedMetadata(3, 3, 30, 60))[0].status, 'met');
+  const low = life(observedMetadata(3, 3, 29))[0];
+  assert.equal(checkStatus(low, '好感 30（当前 29）'), 'unmet');
+  assert.equal(low.status, 'unmet');
+  for (const [vigor, expected] of [[20, 'unmet'], [29, 'unmet'], [30, 'unknown'], [40, 'unknown'], [59, 'unknown'], [60, 'met']]) {
+    const row = life(observedMetadata(3, 3, 30, vigor))[0];
+    assert.equal(checkStatus(row, '好感 30（当前 30）'), 'met');
+    assert.equal(checkStatus(row, '精力'), expected);
+    assert.equal(row.status, vigor < 30 ? 'unmet' : 'unknown');
+  }
+  const fractional = life(observedMetadata(3.9, 3.1, 30))[0];
+  assert.equal(fractional.threshold, 30);
+  assert.equal(checkStatus(fractional, '好感 30（当前 30）'), 'met');
+  assert.equal(checkStatus(fractional, '确认时的好感要求待核对'), 'unknown');
+  assert.equal(fractional.status, 'unknown');
 });
 
-test('life level labels compare both characters and ready martial arts retain preview priority', async () => {
+test('saved life levels label both characters and martial candidates retain preview priority', async () => {
   const { createNpcProgressViews } = await import('../src/renderer/npc-progress-views.js');
   const view = createNpcProgressViews({ esc: String, act: (_action, label) => label });
   const input = metadata([
@@ -776,8 +865,10 @@ test('life level labels compare both characters and ready martial arts retain pr
   input.combat.player.skillPoints = 100000;
   const data = project(input);
   const row = data.people[0];
-  assert(row.learning.some((item) => item.kind === 'life' && item.status === 'met'));
-  assert.equal(row.learning.filter((item) => item.kind === 'martial' && item.status === 'met').length, 2);
+  assert.equal(row.learning.length, 3);
+  assert(row.learning.every((item) => item.status === 'unknown'));
+  assert.equal(row.learning.find((item) => item.kind === 'life').levelSource, 'saved-base');
+  assert.deepEqual(row.learning.filter((item) => item.kind === 'martial').map((item) => item.id), [100, 101]);
   const html = view.page(data, { tab: 'learning' });
   const summary = html.match(/<details class="npc-progress-card"[\s\S]*?<summary>([\s\S]*?)<\/summary>/)[1];
   for (const id of [100, 101]) {
@@ -786,6 +877,6 @@ test('life level labels compare both characters and ready martial arts retain pr
   }
   assert.doesNotMatch(summary, /锻造|→/);
   const details = view.person(row, true);
-  assert.match(details, /锻造.*你 3 级.*对方 3 级/s);
+  assert.match(details, /锻造 · 存档基础等级：你 3 级 · 对方 3 级/);
   assert.doesNotMatch(details, /3\s*→\s*3|升到|一次升/);
 });
