@@ -16,7 +16,7 @@
     "release:zip": "node scripts/release-zip.cjs",
     "build:window": "node scripts/build-window-helper.cjs"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@electron/packager": "20.3.0",
     "electron": "44.5.1",

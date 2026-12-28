@@ -12,7 +12,7 @@ Copyright (c) 2018 Destiny Item Manager，MIT License。完整许可保留于 [s
 
 ## 《逸剑风云决》/ Wandering Sword
 
-游戏名称、角色、游戏图片、物品与任务文字等属于各自权利人。`src/assets/game/`、`src/data/game-images.json`、`src/data/game-index.json` 与 `src/data/world-index.json` 是以游戏 Build 21798996 为参考的辅助展示资料，不包含完整游戏、玩家存档、音频或视频，不纳入原创代码的 MIT 授权。本项目不授予这些内容的再分发许可，也不声称拥有其权利。
+游戏名称、角色、游戏图片、物品与任务文字等属于各自权利人。`src/assets/game/`、`src/data/game-images.json`、`src/data/game-index.json` 与 `src/data/world-index.json` 是以游戏 Build 21798996 为参考的辅助展示资料，不包含完整游戏、玩家存档、音频或视频，不纳入原创代码的非商业使用许可。本项目不授予这些内容的再分发许可，也不声称拥有其权利。
 
 游戏商店与权利人信息：[Steam 官方商店页](https://store.steampowered.com/app/1876890/)。图鉴初始资料不一定反映当前周目状态；实际内容以玩家拥有的游戏为准。
 

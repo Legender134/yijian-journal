@@ -84,4 +84,4 @@ pnpm release:zip
 
 在自己的 Fork 建立主题分支，提交聚焦的修改后向本仓库 `main` 提交 Pull Request。说明具体问题、修改后的行为、验证命令和结果；UI 变化可附不含私人数据的截图。报告问题可直接使用仓库的 [Issues](https://github.com/Legender134/yijian-journal/issues)。
 
-不提交 `node_modules/`、`dist/`、`.downloads/`、`.test-data/`、`test-results/`、玩家存档、笔记、账户密钥或本机路径。原创代码按 MIT 许可贡献；游戏资料和第三方组件遵循 [第三方说明](THIRD_PARTY_NOTICES.md)，不要将它们标成自己的原创内容。
+不提交 `node_modules/`、`dist/`、`.downloads/`、`.test-data/`、`test-results/`、玩家存档、笔记、账户密钥或本机路径。请说明原创贡献的授权范围，确保与[项目许可](LICENSE)相容。游戏资料和第三方组件遵循 [第三方说明](THIRD_PARTY_NOTICES.md)，不要将它们标成自己的原创内容。
